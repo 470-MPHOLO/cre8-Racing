@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City Drive</title>
+<style>
+body{margin:0;overflow:hidden;background:#2a1a4a;color:#fff;font:700 18px system-ui}
+#hud{position:fixed;top:12px;left:12px;right:12px;text-shadow:0 1px 4px #000}
+#pad{position:fixed;bottom:12px;left:12px;right:12px;display:flex;gap:8px}
+button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inherit;touch-action:none;user-select:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="hud">Loading car…</div>
+<div id="pad">
+  <button data-k="ArrowLeft">Left</button><button data-k="ArrowDown">Brake</button>
+  <button data-k="ArrowUp">Gas</button><button data-k="ArrowRight">Right</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#e8825f');
+scene.fog = new THREE.Fog('#e8825f', 40, 190);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment()).texture;
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
+const sun = new THREE.DirectionalLight('#ffd0a0', 2); sun.position.set(-5, 10, 4); scene.add(sun);
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+function box(w, h, d, colour, x, y, z, parent = scene, glow) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshStandardMaterial({ color: colour, emissive: glow || '#000', envMapIntensity: .3 }));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+box(400, .1, 600, '#4a3b55', 0, -.11, -200);
+box(14, .1, 600, '#222228', 0, -.05, -200);
+const moving = [];   
+for (let i = 0; i < 24; i++) {
+  const row = new THREE.Group(); row.position.z = -i * 8; scene.add(row); moving.push(row);
+  for (const s of [-1, 1]) {
+    box(.15, .02, 3, '#ffe066', s * 2.3, .02, 0, row, '#554400');
+    const h = 6 + Math.random() * 18;
+    box(6, h, 6, ['#3b2d5e', '#27496d', '#5e2d4a'][i % 3], s * 14, h / 2, 0, row);
+    for (let y = 2; y < h - 1; y += 2.5) box(.1, .8, 4, '#ffd36e', s * 10.95, y, 0, row, '#c8902a');
+    if (i % 3 === 0) { box(.2, 5, .2, '#888', s * 8, 2.5, 0, row); box(1.2, .2, .4, '#fff', s * 7.5, 5, 0, row, '#ffeeaa'); }
+  }
+}
+const traffic = ['#1e90ff', '#f5f5f5', '#ffb000'].map((c, i) => {
+  const car = new THREE.Group(); scene.add(car);
+  box(2, .6, 4.2, c, 0, .6, 0, car); box(1.7, .6, 2, '#132238', 0, 1.15, .2, car);
+  box(1.8, .15, .1, '#f22', 0, .7, 2.12, car, '#f00');
+  for (const x of [-.95, .95]) for (const z of [-1.3, 1.3]) box(.35, .7, .7, '#111', x, .35, z, car);
+  car.position.set([-4.6, 0, 4.6][i], 0, -40 - i * 35); return car;
+});
+
+const hud = document.getElementById('hud');
+const player = new THREE.Group(); scene.add(player);
+let wheels = [], loaded = '';
+const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/');
+new GLTFLoader().setDRACOLoader(draco).load(
+  'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/ferrari.glb',
+  gltf => { const m = gltf.scene.children[0]; player.add(m);
+    wheels = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(n => m.getObjectByName(n)).filter(Boolean); },
+  undefined,
+  () => { box(2, .8, 4, '#e10032', 0, .6, 0, player); loaded = ' (car model failed to load)'; });
+
+let audio, engine, beat = 0, step = 0;
+function startAudio() {
+  if (audio) return audio.resume();
+  audio = new AudioContext();
+  engine = audio.createOscillator(); engine.type = 'sawtooth';
+  const f = audio.createBiquadFilter(); f.frequency.value = 500;
+  const v = audio.createGain(); v.gain.value = .08;
+  engine.connect(f).connect(v).connect(audio.destination); engine.start();
+}
+function note(freq, len, vol, type = 'square') {
+  const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime;
+  o.type = type; o.frequency.value = freq;
+  v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+
+const keys = {};
+addEventListener('keydown', e => { startAudio(); keys[e.key] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup', e => keys[e.key] = false);
+for (const b of document.querySelectorAll('button')) {
+  b.onpointerdown = () => { startAudio(); keys[b.dataset.k] = true; };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => keys[b.dataset.k] = false;
+  b.onclick = startAudio;
+}
+
+let speed = 0, x = 0, score = 0, stun = 0;
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05);
+  stun = Math.max(0, stun - dt);
+  speed += (keys.ArrowUp ? 18 : keys.ArrowDown ? -40 : -4) * dt;
+  speed = Math.max(0, Math.min(60, speed));
+  const turn = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  x = Math.max(-5.8, Math.min(5.8, x + turn * dt * Math.min(speed, 16) * .6));
+  player.position.x = x; player.rotation.y = -turn * .08;
+  for (const w of wheels) w.rotation.x -= speed * dt / .35;
+  for (const r of moving) { r.position.z += speed * dt; if (r.position.z > 16) r.position.z -= 192; }
+  for (const t of traffic) {
+    t.position.z += (speed - 14) * dt;
+    if (t.position.z > 20 || t.position.z < -190) { t.position.z = t.position.z > 20 ? -150 : 15; t.position.x = [-4.6, 0, 4.6][Math.floor(Math.random() * 3)]; }
+    if (!stun && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; score = 0; t.position.z = -90; }
+  }
+  score += speed * dt;
+  camera.position.set(x * .7, 2.8, 7.5); camera.lookAt(x * .8, 1, -4);
+  if (audio) {
+    engine.frequency.value = 40 + (speed % 20) * 5 + speed;   
+    beat += dt;
+    if (beat > .14) { beat = 0; if (step % 4 === 0) note(60, .2, .4, 'sine'); note([110, 110, 87, 98][Math.floor(step / 16) % 4] * [1, 2, 3, 2][step % 4], .1, .05); step++; }
+  }
+  hud.textContent = `${Math.round(speed * 4)} km/h · Score ${Math.floor(score)}${stun ? ' · Crash!' : ''}${loaded}`;
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
