@@ -574,8 +574,8 @@ function addWanted(n = 1) {
 }
 let siren, sirenGain;
 
-let shake = 0, damageFlash = 0;
-function carCollide(dt) {
+let shake = 0, damageFlash = 0, boost = false;
+ function carCollide(dt) {
   const r = 2.2;
   const near = collidersNear(car.pos.x, car.pos.z, r + 4);
   for (const c of near) {
@@ -648,8 +648,7 @@ function updateCar(dt) {
   const throttle = (keys.ArrowUp || keys.w || keys.W ? 1 : 0) - (keys.ArrowDown || keys.s || keys.S ? 1 : 0);
   const steerInput = (keys.ArrowRight || keys.d || keys.D ? 1 : 0) - (keys.ArrowLeft || keys.a || keys.A ? 1 : 0);
   const nitroKey = keys.n || keys.N;
-  const boost = nitroKey && car.nitro > 0 && car.speed > 6 && car.onGround && !result;
-
+  boost = nitroKey && car.nitro > 0 && car.speed > 6 && car.onGround && !result;
   const enginePower = 48 + save.engine * 10;
   const grip = 0.86 + save.grip * 0.03;
   const topSpeed = CFG.carTop + save.engine * 6;
