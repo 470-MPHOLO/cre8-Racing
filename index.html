@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>City Drive</title>
+<title>City Drive — GTA Missions</title>
 <style>
 body{margin:0;overflow:hidden;background:#2a1a4a;color:#fff;font:700 18px system-ui}
 #hud{position:fixed;top:12px;left:12px;right:12px;text-shadow:0 1px 4px #000}
@@ -24,7 +24,7 @@ button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inh
 <button id="settings" style="position:fixed;top:92px;right:12px;flex:none;padding:10px">Settings</button>
 <div id="title" style="position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:linear-gradient(#2b1055ee,#e8825fee);text-align:center">
   <div style="font-size:56px;font-style:italic">CITY DRIVE</div>
-  <div style="font-weight:500">Arrows drive · N nitro · P pause · E get out · M music</div>
+  <div style="font-weight:500">Arrows drive · N nitro · P pause · E get out · M music · H horn</div>
   <button id="play" style="flex:none;padding:16px 48px">Play</button></div>
 <div id="count" style="position:fixed;top:30%;left:0;right:0;text-align:center;font-size:80px;text-shadow:0 3px 10px #000;pointer-events:none"></div>
 <div style="position:fixed;bottom:150px;right:12px;display:flex;gap:8px"><button id="horn">Horn (H)</button><button data-k="n">Nitro</button><button id="pause">Pause</button></div>
@@ -40,14 +40,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-// ===== GAME SETTINGS: change these to make it easier or harder =====
+// ===== GAME SETTINGS =====
 const TUNE = {
-  policeNormal: 36, policeHard: 46,      // top speed is 60, so higher = harder
-  catchSeconds: 1.5,                     // how long police must stay on you
+  policeNormal: 36, policeHard: 46,
+  catchSeconds: 1.5,
   deliveryMetres: 4000, deliverySeconds: 120,
   shadyMetres: 6000, stuntRolls: 6, getawaySeconds: 60,
   rivals: [47, 50, 54]
 };
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.prepend(renderer.domElement);
@@ -78,7 +79,7 @@ function driver(parent, x, y, z) {
   box(.4, .35, .25, shirt, x, y, z, parent);
   ball(.15, skin, x, y + .34, z, parent); ball(.155, '#0d0906', x, y + .38, z + .02, parent);
 }
-function limb(r, len, colour, x, y, z, parent) {   // rounded tube
+function limb(r, len, colour, x, y, z, parent) {
   const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), new THREE.MeshStandardMaterial({ color: colour, roughness: .8, envMapIntensity: .3 }));
   m.position.set(x, y, z); parent.add(m); return m;
 }
@@ -97,14 +98,14 @@ function person(parent, x, z) {
   walkers.push({ p, legs, arms, dir: Math.random() < .5 ? -1 : 1, phase: Math.random() * 6 });
 }
 let theme = null;
-function zoneAt(m) { if (theme !== null) return theme; return Math.floor(m / 800) % 3; }   // 0 city, 1 mountains, 2 desert
+function zoneAt(m) { if (theme !== null) return theme; return Math.floor(m / 800) % 3; }
 const grounds = ['#4a3b55', '#3f6b35', '#c99a5b'].map(c => new THREE.Color(c));
 for (const s of [-1, 1]) {
   box(3.2, .12, 600, '#8d8794', s * 8.7, .02, -200);
   box(.25, .22, 600, '#d9d4dc', s * 7.05, .06, -200);
   box(.16, .02, 600, '#f4f4f4', s * 6.5, .012, -200);
 }
-const moving = [];   // scenery that scrolls towards you and loops
+const moving = [];
 for (let i = 0; i < 24; i++) {
   const row = new THREE.Group(); row.position.z = -i * 8; scene.add(row); moving.push(row);
   for (const s of [-1, 1]) {
@@ -131,11 +132,36 @@ function makeCar(c) {
   for (const x of [-.95, .95]) for (const z of [-1.3, 1.3]) box(.35, .7, .7, '#111', x, .35, z, car);
   return car;
 }
+
+// ===== NEW: side streets / free-roam environment =====
+// A world grid of side roads so the car can leave the main drag and drive around
+const sideRoads = new THREE.Group(); scene.add(sideRoads);
+for (let gx = -3; gx <= 3; gx++) {
+  for (let gz = 1; gz <= 6; gz++) {
+    const rx = gx * 26, rz = -gz * 26;
+    box(26, .08, 12, '#2c2c33', rx, -.045, rz, sideRoads);
+    box(12, .08, 26, '#2c2c33', rx, -.045, rz + 13, sideRoads);
+    box(.16, .02, 12, '#f4f4f4', rx, -.034, rz, sideRoads);
+    box(12, .02, .16, '#f4f4f4', rx, -.034, rz + 13, sideRoads);
+    if (Math.abs(gx) > 1) {
+      const h = 5 + Math.random() * 10;
+      box(5, h, 5, ['#3b2d5e', '#27496d', '#5e2d4a'][(gx + gz) % 3], rx + 15, h / 2, rz, sideRoads);
+    }
+  }
+}
+// a few parked cars on the side streets
+const parked = [];
+for (let i = 0; i < 8; i++) {
+  const pc = makeCar(['#555', '#b33', '#2a7', '#ddd'][i % 4]);
+  pc.position.set((i % 4 - 1.5) * 26 + (i % 2 ? 8 : -8), 0, -i * 26 - 13);
+  parked.push(pc);
+}
+
 const traffic = ['#777', '#f5f5f5'].map((c, i) => { const t = makeCar(c); t.position.set([-4.6, 4.6][i], 0, -60 - i * 60); return t; });
 const rivals = [['#1e90ff', TUNE.rivals[0], -4.6], ['#ffb000', TUNE.rivals[1], 4.6], ['#00c27a', TUNE.rivals[2], 0]].map(([c, top, lane]) => ({ car: makeCar(c), top, lane, d: 0, v: 0 }));
 const ramp = new THREE.Group(); scene.add(ramp); ramp.position.set(0, 0, -70);
 box(3.4, .2, 4, '#ff7a00', 0, .5, 0, ramp, '#662200').rotation.x = .25;
-const FINISH = 9000;   // three laps of 3000 m
+const FINISH = 9000;
 let dist = 0, y = 0, vy = 0, roll = 0, started = false, result = '', msg = '', msgTime = 0;
 function say(t) { msg = t; msgTime = 2; }
 const levels = [{ name: 'Normal', police: TUNE.policeNormal, escape: 30, steer: 3, rival: 1 }, { name: 'Hard', police: TUNE.policeHard, escape: 45, steer: 5, rival: 1.06 }];
@@ -159,7 +185,7 @@ function strike(why) {
 function endChase() { chase = false; strikes = 0; police.visible = false; quiet(); }
 let arrestTime = 0, far = 0, held = 0;
 const hero = new THREE.Group(); scene.add(hero); person(hero, 0, 0);
-const me = walkers.pop(); hero.visible = false;   // you, not one of the walkers
+const me = walkers.pop(); hero.visible = false;
 let foot = false, swing = 0, drop = false;
 const parcel = box(.45, .35, .35, '#a0703c', 0, 1.15, .35, me.p); parcel.visible = false;
 const customer = new THREE.Group(); scene.add(customer); person(customer, 8.1, -4); walkers.pop().p.rotation.y = -Math.PI / 2; customer.visible = false;
@@ -177,7 +203,7 @@ function setSign(text) {
   g.fillStyle = '#ffd166'; g.font = 'bold 30px system-ui'; g.textAlign = 'center'; g.fillText(text, 128, 42);
   signTexture.needsUpdate = true;
 }
-function carry(who) {   // the package really moves from one person to the other
+function carry(who) {
   if (who === 'driver') { me.p.add(parcel); parcel.position.set(0, 1.15, .35); }
   else { customer.add(parcel); parcel.position.set(7.75, 1.15, -4); }
   parcel.visible = true;
@@ -206,14 +232,12 @@ function shoot(target) {
   if (gunmen.every(g => g.down)) { task = null; pistol.visible = false; win(); }
 }
 const ray = new THREE.Raycaster();
-renderer.domElement.addEventListener('pointerdown', e => {   // tap a gunman to shoot him
+renderer.domElement.addEventListener('pointerdown', e => {
   ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
   const g = gunmen.find(g => !g.down && ray.intersectObject(g.p, true).length);
   if (g) shoot(g);
 });
-function handOver() {
-  drop = true; foot = false; say('Drop-off point. Pulling over…');
-}
+function handOver() { drop = true; foot = false; say('Drop-off point. Pulling over…'); }
 function toggleFoot() {
   if (busted || drop) return;
   if (!foot) {
@@ -241,19 +265,87 @@ function arrest() {
   const side = x > 0 ? -1 : 1;
   police.position.set(x + side * 3, 0, 1.5);
   officer.position.set(x + side * 2.6, 0, 1.5); officer.visible = true;
-  officer.rotation.y = side > 0 ? 0 : Math.PI;   // gun arm points at you
+  officer.rotation.y = side > 0 ? 0 : Math.PI;
 }
 const levelButton = document.getElementById('level');
 levelButton.onclick = () => { level = 1 - level; levelButton.textContent = 'Level: ' + levels[level].name; levelButton.blur(); restart(); };
 document.getElementById('over').onclick = () => restart();
 
+// ===== NEW MISSIONS =====
 const missions = {
   free: { name: 'Free race' },
   delivery: { name: `Delivery: ${TUNE.deliveryMetres} m in ${TUNE.deliverySeconds} s`, coins: 100 },
   getaway: { name: 'Getaway: lose the police', coins: 200 },
   stunt: { name: `Stunt job: ${TUNE.stuntRolls} barrel rolls`, coins: 150 },
-  shady: { name: 'Shady delivery: talk to Boss K', coins: 400 } };
-// the boss's chat: each node is his message and your possible replies
+  shady: { name: 'Shady delivery: talk to Boss K', coins: 400 },
+  // --- 3 new GTA-style missions ---
+  repo: { name: 'Repo Man: steal the parked car', coins: 300 },
+  taxi: { name: 'Taxi Driver: pick up and drop off', coins: 250 },
+  chase: { name: 'Street Race: beat 2 rivals around the block', coins: 350 }
+};
+
+// ===== REPO MAN state =====
+const repoCar = makeCar('#c81d25'); repoCar.visible = false;
+let repoState = 0; // 0 = not started, 1 = walk to car, 2 = drive to drop, 3 = done
+let repoDrop = new THREE.Group(); repoDrop.visible = false; scene.add(repoDrop);
+box(4, .2, 8, '#ffd166', 0, .1, 0, repoDrop); box(.3, 2, .3, '#ffd166', -2, 1, -3.8, repoDrop); box(.3, 2, .3, '#ffd166', 2, 1, 3.8, repoDrop);
+// ===== TAXI state =====
+const taxiCar = makeCar('#ffd000'); taxiCar.visible = false;
+box(.8, .3, .8, '#111', 0, 1.7, 0, taxiCar); // taxi sign
+const taxiFare = new THREE.Group(); taxiFare.visible = false; scene.add(taxiFare);
+person(taxiFare, 0, 0);
+let taxiState = 0; // 0=not started, 1=go to fare, 2=fare walking to car, 3=drive to destination, 4=done
+let taxiWait = 0;
+const taxiDest = new THREE.Group(); taxiDest.visible = false; scene.add(taxiDest);
+box(3, .2, 6, '#00c27a', 0, .1, 0, taxiDest);
+// ===== STREET RACE state =====
+const raceCars = [['#e10032', 46], ['#1e90ff', 48]].map(([c, top]) => ({ car: makeCar(c), top, d: 0, v: 0, lane: Math.random() < .5 ? -4.6 : 4.6 }));
+let raceState = 0; // 0=not started, 1=racing, 2=done
+const raceWaypoints = [
+  new THREE.Vector3(0, 0, -300),
+  new THREE.Vector3(26, 0, -300),
+  new THREE.Vector3(26, 0, -500),
+  new THREE.Vector3(0, 0, -500),
+  new THREE.Vector3(0, 0, -800)
+];
+let raceWP = 0;
+
+// ===== Side-street driving state (for GTA-style free roam) =====
+let onSideStreet = false;
+let sideX = 0, sideZ = 0;
+let sideHeading = 0;
+const sideBound = 82; // bounds for side street roaming
+function enterSideStreet() {
+  onSideStreet = true; sideX = 0; sideZ = -26; sideHeading = 0;
+  player.visible = true;
+  say('Side streets! Arrows steer, W/S drive.');
+}
+function exitSideStreet() {
+  onSideStreet = false; x = 0; say('Back on the main road.');
+}
+function updateSideStreet(dt) {
+  const turnInput = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const throttle = (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
+  sideHeading += turnInput * dt * 1.6 * Math.min(1, Math.abs(speed) / 10 + .2);
+  const accel = throttle * (throttle > 0 ? 28 : 40);
+  speed = Math.max(0, Math.min(60, speed + accel * dt - (throttle === 0 ? 6 * dt : 0)));
+  const nx = sideX + Math.sin(sideHeading) * speed * dt * .35;
+  const nz = sideZ - Math.cos(sideHeading) * speed * dt * .35;
+  if (Math.abs(nx) < sideBound) sideX = nx;
+  if (nz < -sideBound * 2 && nz > sideBound) sideZ = nz;
+  else if (nz > sideBound) sideZ = sideBound;
+  else if (nz < -sideBound * 2) sideZ = -sideBound * 2;
+  if (Math.abs(sideX) > sideBound - 2 || sideZ < -sideBound * 2 + 2) { speed *= .5; }
+  player.position.set(sideX, y + (y ? Math.sin(Math.min(roll % (Math.PI * 2), Math.PI)) : 0), sideZ);
+  player.rotation.y = -sideHeading;
+  player.rotation.z = -roll;
+  camera.position.set(sideX - Math.sin(sideHeading) * 7, 3.2, sideZ + Math.cos(sideHeading) * 7);
+  camera.lookAt(sideX + Math.sin(sideHeading) * 4, 1, sideZ - Math.cos(sideHeading) * 4);
+  dist += speed * dt * .35;
+  return true;
+}
+
+// ===== The boss's chat: each node is his message and your possible replies =====
 const talk = {
   start: ['You the driver? I got a bag of drugs that needs to be across the desert. No questions.', [['What’s in it for me?', 'pay'], ['What’s the catch?', 'catch'], ['I’m not doing that.', 'no']]],
   pay: ['400 coins when it lands. Not before.', [['Make it 550 and I drive.', 'haggle'], ['Deal.', 'go'], ['What’s the catch?', 'catch']]],
@@ -284,6 +376,7 @@ function ask(id) {
   chat.append(row);
 }
 function openChat() { mission = 'free'; restart(); chat.textContent = ''; chat.style.display = 'flex'; ask('start'); }
+
 // a parked patrol car that watches the road
 const patrol = makeCar('#f5f5f5'); patrol.visible = false;
 box(.5, .2, .3, '#f00', -.3, 1.5, -.3, patrol, '#f00'); box(.5, .2, .3, '#00f', .3, 1.5, -.3, patrol, '#00f');
@@ -377,7 +470,7 @@ function moveCrossers(dt) {
 
 function restart() {
   count = 3; fuel = 100;
-  const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5] }[mission];
+  const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5], repo: [0, '#8f7a5a', 2], taxi: [0, '#6a9ec0', 2], chase: [0, '#c2542e', 1.5] }[mission] || [null, '#e8825f', 2];
   theme = zone; scene.background.set(sky); scene.fog.color.set(sky); sun.intensity = light;
   ground.material.color.copy(grounds[zone ?? 0]);
   drop = false; task = null; needPick = mission === 'delivery' || mission === 'shady'; pistol.visible = false; gunmen.forEach(g => g.p.visible = false); parcel.visible = customer.visible = depot.visible = false;
@@ -388,6 +481,11 @@ function restart() {
   for (const r of moving) for (const side of [-1, 1]) r.userData[side].forEach((g, n) => g.visible = n === (theme ?? 0));
   dist = speed = score = y = vy = roll = 0; result = ''; started = false;
   rivals.forEach((r, i) => { r.v = 0; r.d = i === 2 ? 8 : 0; });
+  // new mission resets
+  onSideStreet = false; sideHeading = 0; sideX = 0; sideZ = 0;
+  repoCar.visible = false; repoDrop.visible = false; repoState = 0;
+  taxiCar.visible = false; taxiFare.visible = false; taxiDest.visible = false; taxiState = 0; taxiWait = 0;
+  raceCars.forEach(r => { r.car.visible = false; r.d = 0; r.v = 0; }); raceState = 0; raceWP = 0;
 }
 
 const hud = document.getElementById('hud');
@@ -404,7 +502,7 @@ new GLTFLoader().setDRACOLoader(draco).load(
 
 let audio, engine, beat = 0, step = 0, song = 0;
 const all = [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15];
-const songs = [   // mel: notes of the chord, one per 8th note (-1 is a rest)
+const songs = [
   { name: 'Synthwave', gap: .12, kick: [0,4,8,12], snare: [4,12], hat: [2,6,10,14], bass: [0,2,4,6,8,10,12,14], mel: [0,1,2,1,3,2,1,2], wave: 'triangle', chords: [[220,262,330,440], [175,220,262,349], [262,330,392,523], [196,247,294,392]] },
   { name: 'Drum and bass', gap: .086, kick: [0,10], snare: [4,12], hat: all, bass: [0,7,10], mel: [3,-1,-1,2,-1,-1,0,-1], wave: 'sine', chords: [[147,175,220,294], [117,147,175,233], [175,220,262,349], [131,165,196,262]] },
   { name: 'House', gap: .121, kick: [0,4,8,12], snare: [4,12], hat: [2,6,10,14], bass: [2,6,11,14], mel: [-1,2,-1,3,-1,1,2,-1], wave: 'triangle', chords: [[196,233,294,349], [131,165,196,233], [175,220,262,330], [117,147,175,220]] },
@@ -423,7 +521,7 @@ function tone(freq, t, len, vol, type = 'sine', slide) {
   v.gain.exponentialRampToValueAtTime(.0001, t + len);
   o.connect(v).connect(audio.destination); o.start(t); o.stop(t + len);
 }
-function hiss(t, len, vol, cut) {   // snare and hi-hat
+function hiss(t, len, vol, cut) {
   if (!noise) {
     noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
     const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -433,7 +531,7 @@ function hiss(t, len, vol, cut) {   // snare and hi-hat
   v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.0001, t + len);
   n.connect(f).connect(v).connect(audio.destination); n.start(t); n.stop(t + len);
 }
-function playMusic() {   // timed by the audio clock, so the beat stays steady
+function playMusic() {
   const m = songs[song];
   if (!m.gap) return;
   if (nextTime < audio.currentTime) nextTime = audio.currentTime + .05;
@@ -479,12 +577,43 @@ for (const b of document.querySelectorAll('button[data-k]')) {
   b.onclick = startAudio;
 }
 
+// ===== MAIN LOOP =====
 let speed = 0, x = 0, score = 0, stun = 0;
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), .05);
   if (paused) return renderer.render(scene, camera);
   stun = Math.max(0, stun - dt);
+
+  // ===== GTA-style side street free-roam when on side street =====
+  if (onSideStreet) {
+    updateSideStreet(dt);
+    // side street missions / interactions
+    if (mission === 'repo' && repoState === 1) {
+      if (sideX > 10 && sideZ < -20 && sideZ > -35) { repoState = 2; say('Got the car! Drive it to the drop.'); repoCar.visible = true; }
+    }
+    if (mission === 'repo' && repoState === 2) {
+      if (sideX > -10 && sideX < 10 && sideZ < -60) { repoState = 3; win(); }
+    }
+    if (mission === 'taxi' && taxiState === 1) {
+      if (sideX > 5 && sideZ < -15) { taxiState = 2; taxiWait = 3; say('Fare is walking to the cab…'); }
+    }
+    if (mission === 'taxi' && taxiState === 3) {
+      if (sideX > -5 && sideX < 10 && sideZ < -70) { taxiState = 4; win(); }
+    }
+    if (mission === 'chase' && raceState === 1) {
+      const wp = raceWaypoints[raceWP];
+      if (Math.hypot(sideX - wp.x, sideZ - wp.z) < 12) {
+        raceWP++;
+        if (raceWP >= raceWaypoints.length) { raceState = 2; win(); }
+        else say('Checkpoint ' + raceWP + '/' + raceWaypoints.length);
+      }
+    }
+    hud.textContent = result || `${mission === 'repo' ? (repoState === 1 ? 'Find the red car' : 'Drive to the yellow drop') + ' · ' : ''}${mission === 'taxi' ? 'Taxi · ' : ''}${mission === 'chase' ? 'Street Race · WP ' + (raceWP + 1) + '/' + raceWaypoints.length + ' · ' : ''}Side streets · ${Math.round(speed * 4)} km/h · Score ${Math.floor(score)}`;
+    return renderer.render(scene, camera);
+  }
+
+  // ===== NORMAL MAIN ROAD LOOP =====
   speed += (keys.ArrowUp ? 18 : keys.ArrowDown ? -40 : -4) * dt;
   speed = Math.max(0, Math.min(60 + save.speed * 6 + (keys.n && fuel > 0 ? 20 : 0), speed));
   const boost = (keys.n || keys.N) && fuel > 0 && speed > 5 && !foot;
@@ -571,6 +700,14 @@ renderer.setAnimationLoop(() => {
   x = Math.max(-9, Math.min(9, x + turn * dt * Math.min(speed, 16) * (.6 + save.handling * .12)));
   player.position.x = x; player.rotation.y = -turn * .08;
   for (const w of wheels) w.rotation.x -= speed * dt / .35;
+
+  // ===== SIDE STREET ENTRY =====
+  if ((mission === 'repo' || mission === 'taxi' || mission === 'chase') && !onSideStreet && started && !result) {
+    if (mission === 'repo' && repoState === 0) { repoState = 1; enterSideStreet(); }
+    if (mission === 'taxi' && taxiState === 0) { taxiState = 1; enterSideStreet(); }
+    if (mission === 'chase' && raceState === 0) { raceState = 1; enterSideStreet(); }
+  }
+
   for (const r of moving) {
     r.position.z += speed * dt;
     if (r.position.z > 16) {
@@ -594,7 +731,7 @@ renderer.setAnimationLoop(() => {
     if (Math.abs(w.p.position.z) > 3.5) w.dir = -Math.sign(w.p.position.z);
     w.legs[0].rotation.x = Math.sin(w.phase) * .5; w.legs[1].rotation.x = -w.legs[0].rotation.x;
     w.arms[0].rotation.x = w.legs[1].rotation.x * .8; w.arms[1].rotation.x = w.legs[0].rotation.x * .8;
-    w.p.rotation.y = w.dir > 0 ? 0 : Math.PI;   // face the way they walk
+    w.p.rotation.y = w.dir > 0 ? 0 : Math.PI;
   }
   for (const t of traffic) {
     t.position.z += (speed - 14) * dt;
@@ -605,11 +742,10 @@ renderer.setAnimationLoop(() => {
   score += speed * dt;
   if (chase) {
     const l = levels[level]; chaseTime += dt;
-    // far back they surge to catch up; close in they keep creeping or charge if you slow down
-    const closing = l.police + (gap > 9 ? 4 : 0) - speed;   // negative when you are faster
+    const closing = l.police + (gap > 9 ? 4 : 0) - speed;
     gap = Math.max(0, Math.min(30, gap - closing * dt * .2));
     far = gap > 24 ? far + dt : 0;
-    const steer = l.steer * dt;                      // they follow you across lanes
+    const steer = l.steer * dt;
     police.position.x += Math.max(-steer, Math.min(steer, x - police.position.x));
     police.position.z = gap;
     const flash = Math.floor(chaseTime * 6) % 2; red.visible = !!flash; blue.visible = !flash;
@@ -622,7 +758,7 @@ renderer.setAnimationLoop(() => {
   camera.position.set(x * .7, chase ? 6 : 2.8, chase ? 17 : busted ? 10 : 7.5);
   if (busted && (arrestTime += dt) > 1) document.getElementById('over').style.display = 'block'; camera.lookAt(x * .8, 1, -4);
   if (audio) {
-    engine.frequency.value = 40 + (speed % 20) * 5 + speed;   // rises and drops like gear changes
+    engine.frequency.value = 40 + (speed % 20) * 5 + speed;
     playMusic();
   }
   hud.textContent = result || `${task ? msg + ' · ' : ''}${mission === 'free' ? 'Lap ' + Math.min(3, 1 + Math.floor(dist / 3000)) + '/3 · ' : ''}${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(TUNE.shadyMetres - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(TUNE.deliverySeconds - clockRun)) + 's, ' + Math.max(0, Math.round(TUNE.deliveryMetres - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/' + TUNE.stuntRolls + ' · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Nitro ${Math.round(fuel)}% · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil((mission === 'getaway' ? TUNE.getawaySeconds : levels[level].escape) - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
