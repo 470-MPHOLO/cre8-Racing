@@ -21,6 +21,7 @@ button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inh
 <div id="menu" style="display:none;position:fixed;inset:140px 12px auto;max-width:360px;margin:auto;background:#140d26ee;padding:12px;border-radius:12px;flex-direction:column;gap:8px;z-index:2"></div>
 <div id="chat" style="display:none;position:fixed;inset:120px 12px auto;max-width:360px;max-height:65vh;overflow:auto;margin:auto;background:#0b141af2;padding:12px;border-radius:12px;flex-direction:column;gap:8px;z-index:3;font-weight:500"></div>
 <div style="position:fixed;bottom:84px;right:12px;display:flex;gap:8px"><button id="exit">Get out / in (E)</button><button id="punch">Punch (F)</button></div>
+<button id="settings" style="position:fixed;top:92px;right:12px;flex:none;padding:10px">Settings</button>
 <div id="pad">
   <button data-k="ArrowLeft">Left</button><button data-k="ArrowDown">Brake</button>
   <button data-k=" ">Stunt</button><button data-k="ArrowUp">Gas</button><button data-k="ArrowRight">Right</button>
@@ -250,6 +251,29 @@ function showMenu() {
 }
 document.getElementById('open').onclick = e => { e.currentTarget.blur(); menu.style.display === 'flex' ? menu.style.display = 'none' : showMenu(); };
 
+let opts = { police: 1, catching: 1, traffic: 1 };
+try { opts = { ...opts, ...JSON.parse(localStorage.getItem('drive-opts')) }; } catch {}
+const choices = {
+  police: ['Police speed', ['Slow', 'Normal', 'Fast'], [-8, 0, 6]],
+  catching: ['Time to catch you', ['Quick', 'Normal', 'Long'], [.8, 1.5, 3]],
+  traffic: ['Traffic', ['None', 'Normal'], [0, 1]] };
+function applyOpts() {
+  const extra = choices.police[2][opts.police];
+  levels[0].police = TUNE.policeNormal + extra; levels[1].police = TUNE.policeHard + extra;
+  TUNE.catchSeconds = choices.catching[2][opts.catching];
+}
+applyOpts();
+function showSettings() {
+  menu.textContent = 'Settings'; menu.style.display = 'flex';
+  for (const [key, [label, names]] of Object.entries(choices))
+    item(`${label}: ${names[opts[key]]}`, () => {
+      opts[key] = (opts[key] + 1) % names.length; applyOpts();
+      try { localStorage.setItem('drive-opts', JSON.stringify(opts)); } catch {}
+      showSettings(); });
+  item('Close', () => menu.style.display = 'none');
+}
+document.getElementById('settings').onclick = e => { e.currentTarget.blur(); showSettings(); };
+
 function restart() {
   const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5] }[mission];
   theme = zone; scene.background.set(sky); scene.fog.color.set(sky); sun.intensity = light;
@@ -446,7 +470,7 @@ renderer.setAnimationLoop(() => {
   for (const t of traffic) {
     t.position.z += (speed - 14) * dt;
     if (t.position.z > 20 || t.position.z < -190) { t.position.z = t.position.z > 20 ? -150 : 15; t.position.x = [-4.6, 0, 4.6][Math.floor(Math.random() * 3)]; }
-    t.visible = t === traffic[0] || level === 1;
+    t.visible = opts.traffic === 1 && (t === traffic[0] || level === 1);
     if (t.visible && !stun && !foot && y < 1.2 && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; strike('You hit a car!'); score = 0; t.position.z = -90; }
   }
   score += speed * dt;
