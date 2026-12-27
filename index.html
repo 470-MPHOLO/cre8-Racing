@@ -14,7 +14,9 @@ button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inh
 </head>
 <body>
 <div id="hud">Loading car…</div>
-<button id="music" style="position:fixed;top:44px;right:12px;flex:none;padding:10px">Music: Night drive</button>
+<button id="music" style="position:fixed;top:44px;right:12px;flex:none;padding:10px">Music: Boom bap</button>
+<button id="level" style="position:fixed;top:44px;left:12px;flex:none;padding:10px">Level: Normal</button>
+<div id="over" style="position:fixed;top:18%;left:0;right:0;display:none;text-align:center;font-size:48px;text-shadow:0 2px 8px #000">“It’s over!”<div style="font-size:18px">Tap here or press R to try again</div></div>
 <div id="pad">
   <button data-k="ArrowLeft">Left</button><button data-k="ArrowDown">Brake</button>
   <button data-k=" ">Stunt</button><button data-k="ArrowUp">Gas</button><button data-k="ArrowRight">Right</button>
@@ -55,12 +57,23 @@ function driver(parent, x, y, z) {
   box(.4, .35, .25, shirt, x, y, z, parent);
   ball(.15, skin, x, y + .34, z, parent); ball(.155, '#0d0906', x, y + .38, z + .02, parent);
 }
+function limb(r, len, colour, x, y, z, parent) {   // rounded tube
+  const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), new THREE.MeshStandardMaterial({ color: colour, roughness: .8, envMapIntensity: .3 }));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
 function person(parent, x, z) {
   const p = new THREE.Group(); p.position.set(x, 0, z); parent.add(p);
-  const shirt = ['#c1121f', '#ffb000', '#2a9d8f', '#eee'][Math.floor(Math.random() * 4)];
-  box(.5, .75, .3, shirt, 0, 1.15, 0, p); ball(.2, skins[Math.floor(Math.random() * 3)], 0, 1.75, 0, p);
-  const legs = [-.13, .13].map(lx => { const hip = new THREE.Group(); hip.position.set(lx, .8, 0); p.add(hip); box(.18, .8, .2, '#222', 0, -.4, 0, hip); return hip; });
-  walkers.push({ p, legs, dir: Math.random() < .5 ? -1 : 1, phase: Math.random() * 6 });
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const shirt = pick(['#c1121f', '#ffb000', '#2a9d8f', '#eee', '#3a56a8']), skin = pick(skins), trousers = pick(['#222', '#31456a', '#6b5a43']);
+  limb(.23, .4, shirt, 0, 1.22, 0, p).scale.z = .65;
+  limb(.19, .08, trousers, 0, .93, 0, p).scale.z = .7;
+  limb(.07, .08, skin, 0, 1.62, 0, p);
+  ball(.17, skin, 0, 1.81, 0, p).scale.y = 1.15;
+  ball(.175, '#0d0906', 0, 1.87, -.02, p).scale.y = .85;
+  const joint = (jx, jy) => { const g = new THREE.Group(); g.position.set(jx, jy, 0); p.add(g); return g; };
+  const legs = [-.12, .12].map(lx => { const hip = joint(lx, .88); limb(.095, .62, trousers, 0, -.38, 0, hip); box(.17, .11, .32, '#111', 0, -.82, .06, hip); return hip; });
+  const arms = [-.31, .31].map(ax => { const sh = joint(ax, 1.47); limb(.085, .14, shirt, 0, -.1, 0, sh); limb(.06, .34, skin, 0, -.42, 0, sh); ball(.07, skin, 0, -.66, 0, sh); return sh; });
+  walkers.push({ p, legs, arms, dir: Math.random() < .5 ? -1 : 1, phase: Math.random() * 6 });
 }
 function zoneAt(m) { return Math.floor(m / 800) % 3; }   // 0 city, 1 mountains, 2 desert
 const grounds = ['#4a3b55', '#3f6b35', '#c99a5b'].map(c => new THREE.Color(c));
@@ -98,7 +111,38 @@ box(3.4, .2, 4, '#ff7a00', 0, .5, 0, ramp, '#662200').rotation.x = .25;
 const FINISH = 3000;
 let dist = 0, y = 0, vy = 0, roll = 0, started = false, result = '', msg = '', msgTime = 0;
 function say(t) { msg = t; msgTime = 2; }
+const levels = [{ name: 'Normal', police: 34, escape: 25, rival: 1 }, { name: 'Hard', police: 46, escape: 40, rival: 1.18 }];
+let level = 0, strikes = 0, chase = false, busted = false, gap = 12, chaseTime = 0, bumpWait = 0, siren, sirenGain;
+const police = makeCar('#f5f5f5'); police.visible = false;
+box(1.9, .3, 1.4, '#111', 0, .75, -1.2, police);
+const red = box(.5, .2, .3, '#f00', -.3, 1.5, -.3, police, '#f00');
+const blue = box(.5, .2, .3, '#00f', .3, 1.5, -.3, police, '#00f');
+const officer = new THREE.Group(); officer.visible = false; scene.add(officer);
+box(.6, .8, .35, '#14213d', 0, 1.2, 0, officer); ball(.22, skins[1], 0, 1.85, 0, officer); box(.5, .15, .5, '#0b132b', 0, 2.05, 0, officer);
+for (const lx of [-.15, .15]) box(.2, .8, .22, '#0b132b', lx, .4, 0, officer);
+box(.9, .16, .16, '#14213d', -.65, 1.45, 0, officer); box(.3, .14, .14, '#050505', -1.2, 1.5, 0, officer); box(.1, .22, .12, '#050505', -1.1, 1.38, 0, officer);
+function quiet() { if (sirenGain) sirenGain.gain.value = 0; }
+function strike(why) {
+  if (chase || result) return;
+  strikes++; say(why + ' Strike ' + strikes + '/3');
+  if (strikes < 3) return;
+  chase = true; gap = 12; chaseTime = 0; police.visible = true; say('Police! Get away!');
+  if (audio && !siren) { siren = audio.createOscillator(); sirenGain = audio.createGain(); siren.connect(sirenGain).connect(audio.destination); siren.start(); }
+}
+function endChase() { chase = false; strikes = 0; police.visible = false; quiet(); }
+function arrest() {
+  busted = true; chase = false; speed = 0; result = 'Busted!'; quiet();
+  police.position.set(x > 0 ? x - 3 : x + 3, 0, 1);
+  officer.position.set(x + 2.2, 0, .5); officer.visible = true;
+  document.getElementById('over').style.display = 'block';
+}
+const levelButton = document.getElementById('level');
+levelButton.onclick = () => { level = 1 - level; levelButton.textContent = 'Level: ' + levels[level].name; levelButton.blur(); restart(); };
+document.getElementById('over').onclick = () => restart();
+
 function restart() {
+  endChase(); busted = false; officer.visible = false; document.getElementById('over').style.display = 'none';
+  for (const w of walkers) { w.down = false; w.p.rotation.x = 0; }
   for (const r of moving) for (const side of [-1, 1]) r.userData[side].forEach((g, n) => g.visible = n === 0);
   dist = speed = score = y = vy = roll = 0; result = ''; started = false;
   rivals.forEach((r, i) => { r.v = 0; r.d = i === 2 ? 8 : 0; });
@@ -117,20 +161,53 @@ new GLTFLoader().setDRACOLoader(draco).load(
   () => { box(2, .8, 4, '#e10032', 0, .6, 0, player); loaded = ' (car model failed to load)'; });
 
 let audio, engine, beat = 0, step = 0, song = 0;
-const songs = [
-  { name: 'Night drive', gap: .14, bass: [110, 110, 87, 98], wave: 'square' },
-  { name: 'Turbo', gap: .1, bass: [146, 174, 130, 196], wave: 'sawtooth' },
-  { name: 'Chill', gap: .25, bass: [131, 110, 87, 98], wave: 'triangle' },
+const songs = [   // gap = seconds per 16th note; kick/snare = steps in a bar of 16
+  { name: 'Boom bap', gap: .167, kick: [0,7,10], snare: [4,12], chords: [[220,262,330], [175,220,262], [196,247,294], [165,208,247]] },
+  { name: 'Lo-fi code', gap: .19, kick: [0,3,10], snare: [4,12], chords: [[147,175,220], [196,247,294], [131,165,196], [220,262,330]] },
+  { name: 'Trap focus', gap: .11, kick: [0,6,11], snare: [8], chords: [[110,131,165], [87,110,131], [98,117,147], [82,104,123]] },
   { name: 'Off' }];
+let nextTime = 0, noise;
+function tone(freq, t, len, vol, type = 'sine', slide) {
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + len);
+  v.gain.setValueAtTime(.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + .008);
+  v.gain.exponentialRampToValueAtTime(.0001, t + len);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+function hiss(t, len, vol, cut) {   // snare and hi-hat
+  if (!noise) {
+    noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+    const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = audio.createBufferSource(), f = audio.createBiquadFilter(), v = audio.createGain();
+  n.buffer = noise; f.type = 'bandpass'; f.frequency.value = cut; f.Q.value = .8;
+  v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.0001, t + len);
+  n.connect(f).connect(v).connect(audio.destination); n.start(t); n.stop(t + len);
+}
+function playMusic() {   // timed by the audio clock, so the beat stays steady
+  const m = songs[song];
+  if (!m.gap) return;
+  if (nextTime < audio.currentTime) nextTime = audio.currentTime + .05;
+  while (nextTime < audio.currentTime + .15) {
+    const n = step % 16, chord = m.chords[Math.floor(step / 16) % 4];
+    const t = nextTime + (step % 2 ? m.gap * .15 : 0);   // swing
+    if (m.kick.includes(n)) { tone(140, t, .25, .5, 'sine', 45); tone(chord[0] / 2, t, m.gap * 3, .16); }
+    if (m.snare.includes(n)) { hiss(t, .16, .25, 1800); tone(190, t, .1, .1, 'triangle'); }
+    if (n % 2 === 0) hiss(t, .04, .07, 8000);
+    if (n === 0 || n === 10) chord.forEach(f => tone(f, t, m.gap * 6, .035, 'triangle'));
+    nextTime += m.gap; step++;
+  }
+}
 const musicButton = document.getElementById('music');
 function nextSong() { startAudio(); song = (song + 1) % songs.length; musicButton.textContent = 'Music: ' + songs[song].name; }
 musicButton.onclick = nextSong;
 function startAudio() {
   if (audio) return audio.resume();
   audio = new AudioContext();
-  engine = audio.createOscillator(); engine.type = 'sawtooth';
+  engine = audio.createOscillator(); engine.type = 'triangle';
   const f = audio.createBiquadFilter(); f.frequency.value = 500;
-  const v = audio.createGain(); v.gain.value = .08;
+  const v = audio.createGain(); v.gain.value = .012;
   engine.connect(f).connect(v).connect(audio.destination); engine.start();
 }
 function note(freq, len, vol, type = 'square') {
@@ -177,15 +254,16 @@ renderer.setAnimationLoop(() => {
   player.position.y = y + (y ? Math.sin(Math.min(roll % (Math.PI * 2), Math.PI)) : 0);
   player.rotation.z = -roll;
   for (const r of rivals) {
-    if (started) { r.v = Math.min(r.top, r.v + 16 * dt); r.d += r.v * dt; }
+    if (started) { r.v = Math.min(r.top * levels[level].rival, r.v + 16 * dt); r.d += r.v * dt; }
     r.car.position.set(r.lane, 0, dist - r.d);
     r.car.visible = r.car.position.z < 5 && r.car.position.z > -190;
-    if (!y && Math.abs(r.car.position.z) < 3.8 && Math.abs(r.lane - x) < 1.9) { speed = Math.min(speed, r.v * .7); x += x < r.lane ? -.3 : .3; }
+    if (!y && Math.abs(r.car.position.z) < 3.8 && Math.abs(r.lane - x) < 1.9) { speed = Math.min(speed, r.v * .7); if (bumpWait <= 0) { bumpWait = 2; strike('You hit a car!'); } x += x < r.lane ? -.3 : .3; }
   }
   const place = 1 + rivals.filter(r => r.d > dist).length;
+  if (!result && dist >= FINISH) endChase();
   if (!result && dist >= FINISH) result = `Finished ${place} of 4. Tap here or press R`;
   const turn = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
-  x = Math.max(-5.8, Math.min(5.8, x + turn * dt * Math.min(speed, 16) * .6));
+  x = Math.max(-9, Math.min(9, x + turn * dt * Math.min(speed, 16) * .6));
   player.position.x = x; player.rotation.y = -turn * .08;
   for (const w of wheels) w.rotation.x -= speed * dt / .35;
   for (const r of moving) {
@@ -197,25 +275,41 @@ renderer.setAnimationLoop(() => {
     }
   }
   ground.material.color.lerp(grounds[zoneAt(dist)], dt);
+  bumpWait -= dt;
   for (const w of walkers) {
+    const wz = w.p.parent.position.z + w.p.position.z;
+    if (w.down) { if (wz < -100) { w.down = false; w.p.rotation.x = 0; } continue; }
+    if (speed > 3 && y < 1 && Math.abs(wz) < 2.2 && Math.abs(w.p.position.x - x) < 1.3) {
+      w.down = true; w.p.rotation.x = -Math.PI / 2; speed *= .6; strike('You hit a person!'); continue;
+    }
     w.phase += dt * 5; w.p.position.z += w.dir * dt * 1.2;
     if (Math.abs(w.p.position.z) > 3.5) w.dir = -Math.sign(w.p.position.z);
     w.legs[0].rotation.x = Math.sin(w.phase) * .5; w.legs[1].rotation.x = -w.legs[0].rotation.x;
+    w.arms[0].rotation.x = w.legs[1].rotation.x * .8; w.arms[1].rotation.x = w.legs[0].rotation.x * .8;
+    w.p.rotation.y = w.dir > 0 ? 0 : Math.PI;   // face the way they walk
   }
   for (const t of traffic) {
     t.position.z += (speed - 14) * dt;
     if (t.position.z > 20 || t.position.z < -190) { t.position.z = t.position.z > 20 ? -150 : 15; t.position.x = [-4.6, 0, 4.6][Math.floor(Math.random() * 3)]; }
-    if (!stun && y < 1.2 && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; score = 0; t.position.z = -90; }
+    if (!stun && y < 1.2 && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; strike('You hit a car!'); score = 0; t.position.z = -90; }
   }
   score += speed * dt;
-  camera.position.set(x * .7, 2.8, 7.5); camera.lookAt(x * .8, 1, -4);
+  if (chase) {
+    const l = levels[level];
+    chaseTime += dt; gap = Math.min(12, gap + (speed - l.police) * dt * .3);
+    police.position.set(x + (x > 0 ? -2.3 : 2.3), 0, gap);
+    const flash = Math.floor(chaseTime * 6) % 2; red.visible = !!flash; blue.visible = !flash;
+    if (siren) { siren.frequency.value = chaseTime % 1 < .5 ? 650 : 900; sirenGain.gain.value = .06; }
+    if (gap < 3.5) arrest();
+    else if (chaseTime > l.escape) { endChase(); say('You lost them!'); }
+  }
+  if (busted) speed = 0;
+  camera.position.set(x * .7, chase ? 6 : 2.8, chase ? 16 : 7.5); camera.lookAt(x * .8, 1, -4);
   if (audio) {
     engine.frequency.value = 40 + (speed % 20) * 5 + speed;   // rises and drops like gear changes
-    beat += dt;
-    const m = songs[song];
-    if (m.gap && beat > m.gap) { beat = 0; if (step % 4 === 0) note(60, .2, .4, 'sine'); note(m.bass[Math.floor(step / 16) % 4] * [1, 2, 3, 2][step % 4], m.gap * .8, .06, m.wave); step++; }
+    playMusic();
   }
-  hud.textContent = result || `${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Score ${Math.floor(score)}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
+  hud.textContent = result || `${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Score ${Math.floor(score)} · ${chase ? 'POLICE CHASE' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
   renderer.render(scene, camera);
 });
 </script>
