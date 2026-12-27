@@ -6,7 +6,6 @@ let x, speed, distance, cars, crashed, last = 0;
 function reset() { x = 0; speed = 0; distance = 0; crashed = false;
   cars = [{ z: 1, lane: -0.5 }, { z: 1.5, lane: 0.5 }]; }
 
-// p: 0 = horizon, 1 = bottom of screen. This one number fakes the 3D.
 const roadHalf = p => 20 + p * 280;
 const curve = () => Math.sin(distance / 25) * 120;
 const centre = p => W / 2 + curve() * (1 - p) ** 2 - x * roadHalf(p);
