@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunset City 2.0</title>
+<style>
+body{margin:0;overflow:hidden;background:#ff8c7a;color:#fff;font:700 16px system-ui}
+#hud{position:fixed;top:10px;left:10px;right:10px;text-shadow:0 1px 4px #000}
+#pad{position:fixed;bottom:10px;left:10px;right:10px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+button{padding:14px 4px;border:0;border-radius:10px;background:#fffc;font:inherit;touch-action:none;user-select:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="hud">Press Gas to start</div>
+<div id="pad">
+<button data-k="e">Get in / out</button><button data-k="f">Punch</button><button data-k="h">Horn</button><button data-k="r">Restart</button>
+<button data-k="arrowleft">Left</button><button data-k="arrowdown">Back</button><button data-k="arrowup">Gas</button><button data-k="arrowright">Right</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#ff8c7a'); scene.fog = new THREE.Fog('#ff8c7a', 60, 220);
+scene.add(new THREE.HemisphereLight('#ffe0f0', '#403060', 2.5));
+const camera = new THREE.PerspectiveCamera(60, 1, .1, 400);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+function box(w, h, d, c, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: c }));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+const rnd = a => a[Math.floor(Math.random() * a.length)];
+
+// ---- the city: blocks every 40 m, roads between them
+box(440, 1, 440, '#34303f', 0, -.5, 0);
+for (let x = -180; x <= 180; x += 40) for (let z = -180; z <= 180; z += 40) {
+  box(30, .2, 30, '#d9b8a6', x, .1, z);
+  const h = 8 + Math.random() * 26;
+  box(26, h, 26, rnd(['#ff6fa5', '#38d6c4', '#8e6bd8', '#ffd166', '#6fb7ff']), x, h / 2, z);
+  for (let y = 3; y < h - 1; y += 4) box(26.2, .8, 26.2, '#fff2c9', x, y, z);
+  box(.5, 5, .5, '#7a4a2a', x + 14, 2.5, z + 14); box(3, .6, 3, '#1f7a4a', x + 14, 5, z + 14);
+}
+const cell = v => ((v % 40) + 40) % 40 - 20;   // distance from a block centre
+const blocked = (x, z, r) => Math.abs(x) > 196 || Math.abs(z) > 196 || (Math.abs(cell(x)) < 13 + r && Math.abs(cell(z)) < 13 + r);
+
+function makeCar(c) {
+  const g = new THREE.Group(); scene.add(g);
+  box(2, .6, 4.2, c, 0, .7, 0, g); box(1.7, .6, 2, '#1b2a44', 0, 1.25, .2, g);
+  for (const x of [-1, 1]) for (const z of [-1.4, 1.4]) box(.4, .8, .8, '#111', x, .4, z, g);
+  return g;
+}
+function makePerson(c) {
+  const g = new THREE.Group(); scene.add(g);
+  const part = (r, len, col, y, x = 0) => { const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 8), new THREE.MeshLambertMaterial({ color: col })); m.position.set(x, y, 0); g.add(m); return m; };
+  const skin = rnd(['#3b2216', '#4e2e1e', '#633c26']);
+  part(.25, .45, c, 1.2); part(.2, .05, skin, 1.82);
+  g.userData.legs = [part(.11, .65, '#222', .45, -.15), part(.11, .65, '#222', .45, .15)];
+  g.userData.arm = part(.08, .55, skin, 1.15, .36);
+  return g;
+}
+const car = makeCar('#e10032'), police = makeCar('#f5f5f5'), me = makePerson('#fff');
+const lamp = box(1.2, .3, .4, '#00f', 0, 1.75, .2, police);
+const people = Array.from({ length: 70 }, () => {
+  const p = makePerson(rnd(['#c1121f', '#ffb000', '#2a9d8f', '#3a56a8']));
+  const x = -180 + 40 * Math.floor(Math.random() * 10), z = -180 + 40 * Math.floor(Math.random() * 9) + Math.random() * 40;
+  p.position.set(x + 14, 0, z); p.userData.dir = rnd([-1, 1]); return p;
+});
+const marker = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 30, 16, 1, true), new THREE.MeshBasicMaterial({ color: '#ffe600', transparent: true, opacity: .4, side: THREE.DoubleSide }));
+scene.add(marker);
+
+// ---- missions: pick up in the car, then WALK the parcel to the door
+const jobs = ['Mama Thandi: “Collect my parcel, fast.”', 'Boss K: “A quiet package. No noise.”', 'DJ Leru: “My speakers, before the party!”'];
+let speed, heading, foot, hits, chase, carrying, job, cash, over, safe, msg;
+function place() {   // a random spot on a road
+  marker.position.set(-160 + 40 * Math.floor(Math.random() * 9), 0, -160 + 40 * Math.floor(Math.random() * 9) + (carrying ? 14 : 0));
+  if (carrying) marker.position.x += 4;
+}
+function reset() {
+  speed = heading = hits = job = cash = safe = 0; foot = chase = carrying = over = false;
+  car.position.set(0, 0, 20); police.visible = me.visible = false; msg = jobs[0];
+  people.forEach(p => { p.rotation.x = 0; p.userData.down = false; });
+  place();
+}
+
+// ---- sound
+let audio, engine, next = 0, step = 0;
+function note(f, len, vol, type = 'sine', t = audio.currentTime) {
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.value = f; v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+function startAudio() {
+  if (audio) return audio.resume();
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  engine = audio.createOscillator(); engine.type = 'sawtooth';
+  const g = audio.createGain(); g.gain.value = .05; engine.connect(g).connect(audio.destination); engine.start();
+}
+function sounds() {
+  if (!audio) return;
+  engine.frequency.value = foot ? 1 : 45 + Math.abs(speed) * 4;
+  if (chase) lamp.material.color.set(audio.currentTime % .6 < .3 ? '#f00' : '#00f');
+  if (next < audio.currentTime) next = audio.currentTime;
+  while (next < audio.currentTime + .15) {   // house beat, plus siren in a chase
+    if (step % 4 === 0) note(55, .2, .35, 'sine', next);
+    if (step % 4 === 2) note(rnd([220, 262, 330]), .15, .05, 'triangle', next);
+    if (chase && step % 4 === 0) note(step % 8 ? 900 : 650, .4, .06, 'square', next);
+    next += .12; step++;
+  }
+}
+
+function hurt(p) {
+  p.userData.down = true; p.rotation.x = -Math.PI / 2; hits++; msg = 'Trouble! ' + Math.min(hits, 3) + '/3';
+  if (hits >= 3 && !chase) { chase = true; safe = 0; police.visible = true; police.position.set(Math.round(car.position.x / 40) * 40, 0, car.position.z + 60); msg = 'POLICE! Get away!'; }
+}
+const keys = {};
+function press(k) {
+  startAudio(); keys[k] = true;
+  if (k === 'r') reset();
+  if (k === 'h') { note(370, .4, .1, 'sawtooth'); note(466, .4, .1, 'sawtooth'); }
+  if (k === 'e' && !over) {
+    if (!foot && Math.abs(speed) < 4) { foot = true; speed = 0; me.visible = true; me.position.set(car.position.x + Math.cos(heading) * 2, 0, car.position.z - Math.sin(heading) * 2); }
+    else if (foot && me.position.distanceTo(car.position) < 4) { foot = false; me.visible = false; }
+  }
+  if (k === 'f' && foot) {
+    me.userData.swing = .3;
+    const p = people.find(p => !p.userData.down && p.position.distanceTo(me.position) < 2.5);
+    if (p) hurt(p);
+  }
+}
+addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) e.preventDefault(); if (!e.repeat) press(e.key.toLowerCase()); });
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+for (const b of document.querySelectorAll('button')) {
+  b.onpointerdown = () => press(b.dataset.k);
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => keys[b.dataset.k] = false;
+  b.onclick = startAudio;
+}
+
+const clock = new THREE.Clock(), hud = document.getElementById('hud');
+reset();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05);
+  const gas = (keys.arrowup ? 1 : 0) - (keys.arrowdown ? 1 : 0), turn = (keys.arrowleft ? 1 : 0) - (keys.arrowright ? 1 : 0);
+  const body = foot ? me : car;
+  if (!over) {
+    if (foot) {
+      me.rotation.y += turn * 3 * dt; speed = gas * 6;
+    } else {
+      speed += gas * 22 * dt; if (!gas) speed *= .98;
+      speed = Math.max(-10, Math.min(34, speed));
+      heading += turn * dt * Math.max(-1, Math.min(1, speed / 10)) * 2; car.rotation.y = heading;
+    }
+    const a = body.rotation.y, nx = body.position.x - Math.sin(a) * speed * dt, nz = body.position.z - Math.cos(a) * speed * dt;
+    if (!blocked(nx, nz, foot ? .4 : 1.2)) body.position.set(nx, 0, nz); else if (!foot) speed *= -.3;
+  }
+  me.userData.swing = Math.max(0, (me.userData.swing || 0) - dt);
+  me.userData.arm.rotation.x = me.userData.swing ? 1.6 : 0; me.userData.arm.position.z = me.userData.swing ? -.3 : 0;
+  me.userData.legs.forEach((l, i) => l.rotation.x = foot && speed ? Math.sin(clock.elapsedTime * 10 + i * Math.PI) * .6 : 0);
+  for (const p of people) {
+    if (p.userData.down) continue;
+    p.position.z += p.userData.dir * 1.5 * dt;
+    if (Math.abs(p.position.z) > 190) p.userData.dir *= -1;
+    p.rotation.y = p.userData.dir > 0 ? Math.PI : 0;
+    if (!foot && Math.abs(speed) > 5 && p.position.distanceTo(car.position) < 2) hurt(p);
+  }
+  if (chase && !over) {
+    const dx = body.position.x - police.position.x, dz = body.position.z - police.position.z, d = Math.hypot(dx, dz) || 1;
+    const px = police.position.x + dx / d * 17 * dt, pz = police.position.z + dz / d * 17 * dt;
+    // slide along walls instead of getting stuck
+    if (!blocked(px, police.position.z, 1)) police.position.x = px;
+    if (!blocked(police.position.x, pz, 1)) police.position.z = pz;
+    police.rotation.y = Math.atan2(-dx, -dz);
+    safe = d > 70 ? safe + dt : 0;
+    if (safe > 4) { chase = police.visible = false; hits = 0; msg = 'You lost them!'; }
+    if (d < 3) { over = true; msg = '“It’s over!” Press R to restart'; }
+  }
+  if (!over && body.position.distanceTo(marker.position) < 4.5) {
+    if (!carrying && !foot && Math.abs(speed) < 6) { carrying = true; msg = 'Got it. Drive to the yellow light, then get out and walk in.'; place(); }
+    else if (carrying && foot) { carrying = false; cash += 200; job++; msg = jobs[job % 3]; place(); }
+  }
+  marker.position.y = 15;
+  const at = body.position, flat = { x: marker.position.x, z: marker.position.z };
+  const a = body.rotation.y, back = foot ? 6 : 10;
+  camera.position.lerp(new THREE.Vector3(at.x + Math.sin(a) * back, foot ? 5 : 7, at.z + Math.cos(a) * back), .12);
+  camera.lookAt(at.x, 1.5, at.z);
+  const rel = Math.atan2(-(flat.x - at.x), -(flat.z - at.z)) - a, turnTo = Math.atan2(Math.sin(rel), Math.cos(rel));
+  const way = Math.abs(turnTo) < .5 ? '↑ ahead' : Math.abs(turnTo) > 2.4 ? '↓ behind' : turnTo > 0 ? '← left' : '→ right';
+  hud.textContent = `R${cash} · ${msg} · ${carrying ? 'Drop-off' : 'Pick-up'} ${Math.round(Math.hypot(flat.x - at.x, flat.z - at.z))} m ${way}`;
+  sounds();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
