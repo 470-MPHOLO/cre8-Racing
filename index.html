@@ -356,10 +356,10 @@ const padButtons = document.querySelectorAll('button[data-k]');
 const heldKeys = new Set();
 
 function normalizeKey(raw) {
-  if (raw === 'Up') return 'ArrowUp';
-  if (raw === 'Down') return 'ArrowDown';
-  if (raw === 'Left') return 'ArrowLeft';
-  if (raw === 'Right') return 'ArrowRight';
+  if (raw === 'Up' || raw === 'Arrow Up') return 'ArrowUp';
+  if (raw === 'Down' || raw === 'Arrow Down') return 'ArrowDown';
+  if (raw === 'Left' || raw === 'Arrow Left') return 'ArrowLeft';
+  if (raw === 'Right' || raw === 'Arrow Right') return 'ArrowRight';
   if (raw === 'Esc') return 'Escape';
   return raw;
 }
@@ -375,7 +375,15 @@ function clearAllKeys() {
 
 addEventListener('keydown', e => {
   startAudio();
-  const k = normalizeKey(e.key);
+  document.activeElement?.blur?.();
+  let k = normalizeKey(e.key);
+  if (!k.startsWith('Arrow')) {
+    if (e.code === 'ArrowUp') k = 'ArrowUp';
+    else if (e.code === 'ArrowDown') k = 'ArrowDown';
+    else if (e.code === 'ArrowLeft') k = 'ArrowLeft';
+    else if (e.code === 'ArrowRight') k = 'ArrowRight';
+    else if (e.code === 'Space') k = ' ';
+  }
   keys[k] = true;
   if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
   const lk = k.toLowerCase();
@@ -386,7 +394,17 @@ addEventListener('keydown', e => {
   if (lk === 'p' && !e.repeat) setPause(!paused);
   if (lk === 'h' && !e.repeat) horn();
 });
-addEventListener('keyup', e => { keys[normalizeKey(e.key)] = false; });
+addEventListener('keyup', e => {
+  let k = normalizeKey(e.key);
+  if (!k.startsWith('Arrow')) {
+    if (e.code === 'ArrowUp') k = 'ArrowUp';
+    else if (e.code === 'ArrowDown') k = 'ArrowDown';
+    else if (e.code === 'ArrowLeft') k = 'ArrowLeft';
+    else if (e.code === 'ArrowRight') k = 'ArrowRight';
+    else if (e.code === 'Space') k = ' ';
+  }
+  keys[k] = false;
+});
 addEventListener('blur', clearAllKeys);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllKeys(); });
 
@@ -574,8 +592,8 @@ function addWanted(n = 1) {
 }
 let siren, sirenGain;
 
-let shake = 0, damageFlash = 0, boost = false;
- function carCollide(dt) {
+let shake = 0, damageFlash = 0;
+function carCollide(dt) {
   const r = 2.2;
   const near = collidersNear(car.pos.x, car.pos.z, r + 4);
   for (const c of near) {
@@ -646,9 +664,9 @@ function arrest() {
 function updateCar(dt) {
   if (result) { car.speed *= 0.95; }
   const throttle = (keys.ArrowUp || keys.w || keys.W ? 1 : 0) - (keys.ArrowDown || keys.s || keys.S ? 1 : 0);
-  const steerInput = (keys.ArrowRight || keys.d || keys.D ? 1 : 0) - (keys.ArrowLeft || keys.a || keys.A ? 1 : 0);
+  const steerInput = (keys.ArrowLeft || keys.a || keys.A ? 1 : 0) - (keys.ArrowRight || keys.d || keys.D ? 1 : 0);
   const nitroKey = keys.n || keys.N;
-  boost = nitroKey && car.nitro > 0 && car.speed > 6 && car.onGround && !result;
+  const boost = nitroKey && car.nitro > 0 && car.speed > 6 && car.onGround && !result;
   const enginePower = 48 + save.engine * 10;
   const grip = 0.86 + save.grip * 0.03;
   const topSpeed = CFG.carTop + save.engine * 6;
@@ -663,7 +681,7 @@ function updateCar(dt) {
   else if (throttle < 0) car.speed -= 34 * dt;
   else car.speed *= (1 - 0.35 * dt);
 
-  if (boost) { car.speed += 40 * dt; car.nitro = Math.max(0, car.nitro - 34 * dt); }
+  if (boost) { car.speed += 40 * dt; car.nitro = Math.max(0, car.nitro - 34 * dt); if (audio) hiss(audio.currentTime, 0.2, 0.3, 900); }
   else car.nitro = Math.min(100, car.nitro + 9 * dt);
 
   const maxS = boost ? CFG.nitroTop : topSpeed;
@@ -964,7 +982,7 @@ function drawMinimap() {
   mmCtx.closePath(); mmCtx.fill();
 }
 
-let audio, engine, engineGain, engineFilter;
+let audio;
 let musicNext = 0, step = 0, song = 0, noiseBuf;
 const songs = [
   { name: 'Synthwave', gap: 0.12, kick: [0, 4, 8, 12], snare: [4, 12], hat: [2, 6, 10, 14], bass: [0, 2, 4, 6, 8, 10, 12, 14], mel: [0, 1, 2, 1, 3, 2, 1, 2], wave: 'triangle', chords: [[220, 262, 330, 440], [175, 220, 262, 349], [262, 330, 392, 523], [196, 247, 294, 392]] },
@@ -975,55 +993,6 @@ const songs = [
 function startAudio() {
   if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
   audio = new (window.AudioContext || window.webkitAudioContext)();
-  engineGain = audio.createGain(); engineGain.gain.value = 0;
-  const master = audio.createGain(); master.gain.value = 0.9;
-  master.connect(audio.destination);
-  engineGain.connect(master);
-
-  engineFilter = audio.createBiquadFilter();
-  engineFilter.type = 'lowpass';
-  engineFilter.frequency.value = 400;
-  engineFilter.Q.value = 1.2;
-  engineFilter.connect(engineGain);
-
-  engine = audio.createOscillator();
-  engine.type = 'sawtooth';
-  engine.frequency.value = 55;
-  const engine2 = audio.createOscillator();
-  engine2.type = 'square';
-  engine2.frequency.value = 55 * 1.5;
-  const g2 = audio.createGain(); g2.gain.value = 0.35;
-  engine2.connect(g2).connect(engineFilter);
-
-  const sub = audio.createOscillator();
-  sub.type = 'sine';
-  sub.frequency.value = 27.5;
-  const subG = audio.createGain(); subG.gain.value = 0.5;
-  sub.connect(subG).connect(engineGain);
-
-  engine.connect(engineFilter);
-  engine.start(); engine2.start(); sub.start();
-  engine.userData = { engine2, sub };
-
-  const rumbleBuf = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
-  const rd = rumbleBuf.getChannelData(0);
-  let last = 0;
-  for (let i = 0; i < rd.length; i++) {
-    const white = Math.random() * 2 - 1;
-    last = (last + 0.02 * white) / 1.02;
-    rd[i] = last * 3.5;
-  }
-  const rumble = audio.createBufferSource();
-  rumble.buffer = rumbleBuf; rumble.loop = true;
-  const rumbleFilter = audio.createBiquadFilter();
-  rumbleFilter.type = 'lowpass'; rumbleFilter.frequency.value = 180;
-  const rumbleGain = audio.createGain(); rumbleGain.gain.value = 0;
-  rumble.connect(rumbleFilter).connect(rumbleGain).connect(master);
-  rumble.start();
-  engine.userData.rumble = rumble;
-  engine.userData.rumbleGain = rumbleGain;
-  engine.userData.master = master;
-
   musicNext = audio.currentTime + 0.1;
 }
 function tone(freq, t, len, vol, type = 'sine', slide) {
@@ -1235,34 +1204,6 @@ renderer.setAnimationLoop(() => {
     damageFlash = Math.max(0, damageFlash - dt * 1.5);
   }
 
-  if (engine && engineGain && engine.userData) {
-    const spd = Math.abs(car.speed);
-    const gear = Math.min(4, Math.floor(spd / 22));
-    const gearMin = gear * 22;
-    const gearRange = 22;
-    const gearPos = (spd - gearMin) / gearRange;
-    const rpm = 0.25 + gearPos * 0.75;
-    const baseFreq = 42 + rpm * 110 + gear * 8;
-    const throttleNow = (keys.ArrowUp || keys.w || keys.W) ? 1 : 0;
-    const targetFreq = baseFreq + throttleNow * 14;
-    engine.frequency.value += (targetFreq - engine.frequency.value) * Math.min(1, dt * 8);
-    const e2 = engine.userData.engine2;
-    if (e2) {
-      const f2 = targetFreq * 1.5;
-      e2.frequency.value += (f2 - e2.frequency.value) * Math.min(1, dt * 8);
-    }
-    const sub = engine.userData.sub;
-    if (sub) sub.frequency.value = targetFreq * 0.5;
-    const targetCut = 280 + spd * 26 + throttleNow * 500;
-    engineFilter.frequency.value += (targetCut - engineFilter.frequency.value) * Math.min(1, dt * 6);
-    const targetGain = player.onFoot ? 0 : (0.05 + Math.min(0.11, spd / 600) + throttleNow * 0.03);
-    engineGain.gain.value += (targetGain - engineGain.gain.value) * Math.min(1, dt * 6);
-    const rg = engine.userData.rumbleGain;
-    if (rg) {
-      const tg = player.onFoot ? 0 : Math.min(0.09, spd / 900) + (boost ? 0.06 : 0);
-      rg.gain.value += (tg - rg.gain.value) * Math.min(1, dt * 6);
-    }
-  }
   playMusic();
 
   if (siren && sirenGain) {
