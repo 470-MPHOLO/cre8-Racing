@@ -20,6 +20,7 @@ button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inh
 <button id="open" style="position:fixed;top:92px;left:12px;flex:none;padding:10px">Missions and garage</button>
 <div id="menu" style="display:none;position:fixed;inset:140px 12px auto;max-width:360px;margin:auto;background:#140d26ee;padding:12px;border-radius:12px;flex-direction:column;gap:8px;z-index:2"></div>
 <div id="chat" style="display:none;position:fixed;inset:120px 12px auto;max-width:360px;max-height:65vh;overflow:auto;margin:auto;background:#0b141af2;padding:12px;border-radius:12px;flex-direction:column;gap:8px;z-index:3;font-weight:500"></div>
+<div style="position:fixed;bottom:84px;right:12px;display:flex;gap:8px"><button id="exit">Get out / in (E)</button><button id="punch">Punch (F)</button></div>
 <div id="pad">
   <button data-k="ArrowLeft">Left</button><button data-k="ArrowDown">Brake</button>
   <button data-k=" ">Stunt</button><button data-k="ArrowUp">Gas</button><button data-k="ArrowRight">Right</button>
@@ -78,7 +79,8 @@ function person(parent, x, z) {
   const arms = [-.31, .31].map(ax => { const sh = joint(ax, 1.47); limb(.085, .14, shirt, 0, -.1, 0, sh); limb(.06, .34, skin, 0, -.42, 0, sh); ball(.07, skin, 0, -.66, 0, sh); return sh; });
   walkers.push({ p, legs, arms, dir: Math.random() < .5 ? -1 : 1, phase: Math.random() * 6 });
 }
-function zoneAt(m) { return Math.floor(m / 800) % 3; }   // 0 city, 1 mountains, 2 desert
+let theme = null;
+function zoneAt(m) { if (theme !== null) return theme; return Math.floor(m / 800) % 3; }   // 0 city, 1 mountains, 2 desert
 const grounds = ['#4a3b55', '#3f6b35', '#c99a5b'].map(c => new THREE.Color(c));
 const moving = [];   // scenery that scrolls towards you and loops
 for (let i = 0; i < 24; i++) {
@@ -108,13 +110,13 @@ function makeCar(c) {
   return car;
 }
 const traffic = ['#777', '#f5f5f5'].map((c, i) => { const t = makeCar(c); t.position.set([-4.6, 4.6][i], 0, -60 - i * 60); return t; });
-const rivals = [['#1e90ff', 36, -4.6], ['#ffb000', 39, 4.6], ['#00c27a', 42, 0]].map(([c, top, lane]) => ({ car: makeCar(c), top, lane, d: 0, v: 0 }));
+const rivals = [['#1e90ff', 53, -4.6], ['#ffb000', 56, 4.6], ['#00c27a', 59, 0]].map(([c, top, lane]) => ({ car: makeCar(c), top, lane, d: 0, v: 0 }));
 const ramp = new THREE.Group(); scene.add(ramp); ramp.position.set(0, 0, -70);
 box(3.4, .2, 4, '#ff7a00', 0, .5, 0, ramp, '#662200').rotation.x = .25;
-const FINISH = 3000;
+const FINISH = 9000;   // three laps of 3000 m
 let dist = 0, y = 0, vy = 0, roll = 0, started = false, result = '', msg = '', msgTime = 0;
 function say(t) { msg = t; msgTime = 2; }
-const levels = [{ name: 'Normal', police: 34, escape: 40, steer: 3, rival: 1 }, { name: 'Hard', police: 46, escape: 60, steer: 5, rival: 1.18 }];
+const levels = [{ name: 'Normal', police: 46, escape: 40, steer: 3, rival: 1 }, { name: 'Hard', police: 54, escape: 60, steer: 5, rival: 1.06 }];
 let level = 0, strikes = 0, chase = false, busted = false, gap = 12, chaseTime = 0, bumpWait = 0, siren, sirenGain;
 const police = makeCar('#f5f5f5'); police.visible = false;
 box(1.9, .3, 1.4, '#111', 0, .75, -1.2, police);
@@ -129,12 +131,38 @@ function strike(why) {
   if (chase || result) return;
   strikes++; say(why + ' Strike ' + strikes + '/3');
   if (strikes < 3) return;
-  chase = true; gap = 12; chaseTime = 0; police.position.x = x; police.visible = true; say('Police! Get away!');
+  chase = true; far = 0; gap = 12; chaseTime = 0; police.position.x = x; police.visible = true; say('Police! Get away!');
   if (audio && !siren) { siren = audio.createOscillator(); sirenGain = audio.createGain(); siren.connect(sirenGain).connect(audio.destination); siren.start(); }
 }
 function endChase() { chase = false; strikes = 0; police.visible = false; quiet(); }
-let arrestTime = 0;
+let arrestTime = 0, far = 0;
+const hero = new THREE.Group(); scene.add(hero); person(hero, 0, 0);
+const me = walkers.pop(); hero.visible = false;   // you, not one of the walkers
+let foot = false, swing = 0, drop = false;
+const parcel = box(.45, .35, .35, '#a0703c', 0, 1.15, .35, me.p); parcel.visible = false;
+const customer = new THREE.Group(); scene.add(customer); person(customer, 8.5, -4); walkers.pop(); customer.visible = false;
+function handOver() {
+  drop = true; foot = false; say('Drop-off point. Pulling over…');
+}
+function toggleFoot() {
+  if (busted || drop) return;
+  if (!foot) {
+    if (speed > 3 || y) return say('Stop the car first');
+    foot = true; speed = 0; hero.visible = true; me.p.position.set(x + (x > 0 ? -2 : 2), 0, 0);
+  } else if (Math.hypot(me.p.position.x - x, me.p.position.z) < 3.5) { foot = false; hero.visible = false; }
+  else say('Walk back to your car');
+}
+function punch() {
+  if (!foot || drop || swing > 0) return;
+  swing = .3;
+  const w = walkers.find(w => !w.down && Math.hypot(w.p.position.x - me.p.position.x, w.p.parent.position.z + w.p.position.z - me.p.position.z) < 1.8);
+  if (w) { w.down = true; w.p.rotation.x = -Math.PI / 2; strike('You punched someone!'); }
+}
+document.getElementById('exit').onclick = e => { e.currentTarget.blur(); startAudio(); toggleFoot(); };
+document.getElementById('punch').onclick = e => { e.currentTarget.blur(); startAudio(); punch(); };
+addEventListener('keydown', e => { if (e.repeat) return; const k = e.key.toLowerCase(); if (k === 'e') toggleFoot(); if (k === 'f') punch(); });
 function arrest() {
+  foot = false; hero.visible = false;
   busted = true; chase = false; speed = 0; y = vy = roll = 0; result = 'Busted!'; quiet(); arrestTime = 0;
   const side = x > 0 ? -1 : 1;
   police.position.set(x + side * 3, 0, 1.5);
@@ -215,10 +243,15 @@ function showMenu() {
 document.getElementById('open').onclick = e => { e.currentTarget.blur(); menu.style.display === 'flex' ? menu.style.display = 'none' : showMenu(); };
 
 function restart() {
+  const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5] }[mission];
+  theme = zone; scene.background.set(sky); scene.fog.color.set(sky); sun.intensity = light;
+  ground.material.color.copy(grounds[zone ?? 0]);
+  drop = false; parcel.visible = customer.visible = false;
+  foot = false; hero.visible = false;
   clockRun = rolls = 0; patrol.position.set(-8, 0, -150); patrol.visible = mission === 'shady'; seen = false;
   endChase(); busted = false; officer.visible = false; document.getElementById('over').style.display = 'none';
   for (const w of walkers) { w.down = false; w.p.rotation.x = 0; }
-  for (const r of moving) for (const side of [-1, 1]) r.userData[side].forEach((g, n) => g.visible = n === 0);
+  for (const r of moving) for (const side of [-1, 1]) r.userData[side].forEach((g, n) => g.visible = n === (theme ?? 0));
   dist = speed = score = y = vy = roll = 0; result = ''; started = false;
   rivals.forEach((r, i) => { r.v = 0; r.d = i === 2 ? 8 : 0; });
 }
@@ -242,6 +275,10 @@ const songs = [   // mel: notes of the chord, one per 8th note (-1 is a rest)
   { name: 'Drum and bass', gap: .086, kick: [0,10], snare: [4,12], hat: all, bass: [0,7,10], mel: [3,-1,-1,2,-1,-1,0,-1], wave: 'sine', chords: [[147,175,220,294], [117,147,175,233], [175,220,262,349], [131,165,196,262]] },
   { name: 'House', gap: .121, kick: [0,4,8,12], snare: [4,12], hat: [2,6,10,14], bass: [2,6,11,14], mel: [-1,2,-1,3,-1,1,2,-1], wave: 'triangle', chords: [[196,233,294,349], [131,165,196,233], [175,220,262,330], [117,147,175,220]] },
   { name: 'Afro groove', gap: .128, kick: [0,4,8,12], snare: [6,14], hat: [0,2,3,5,7,8,10,11,13,15], bass: [3,7,10,13,15], mel: [0,-1,2,1,-1,3,-1,2], wave: 'sine', chords: [[165,196,247,330], [131,165,196,262], [147,185,220,294], [123,147,185,247]] },
+  { name: 'Deep house', gap: .124, kick: [0,4,8,12], snare: [4,12], hat: [2,6,10,14,15], bass: [0,3,6,11], mel: [-1,-1,2,-1,-1,3,-1,-1], wave: 'sine', chords: [[175,208,262,311], [156,196,233,294], [131,156,196,233], [139,175,208,262]] },
+  { name: 'Tech house', gap: .117, kick: [0,4,8,12], snare: [4,12], hat: all, bass: [2,3,6,10,11,14], mel: [0,-1,-1,0,-1,-1,1,-1], wave: 'triangle', chords: [[110,131,165,220], [110,131,165,220], [98,117,147,196], [104,131,156,208]] },
+  { name: 'Piano house', gap: .12, kick: [0,4,8,12], snare: [4,12], hat: [2,6,10,14], bass: [2,6,10,14], mel: [2,3,-1,2,3,-1,1,2], wave: 'triangle', chords: [[262,330,392,494], [220,262,330,392], [175,220,262,330], [196,247,294,349]] },
+  { name: 'Log drum house', gap: .132, kick: [0,4,8,12], snare: [12], hat: [0,2,3,6,7,8,10,11,14,15], bass: [3,6,7,11,14], mel: [-1,1,-1,-1,2,-1,3,-1], wave: 'sine', chords: [[147,175,220,262], [117,147,175,220], [131,165,196,247], [110,139,165,196]] },
   { name: 'Off' }];
 let nextTime = 0, noise;
 function tone(freq, t, len, vol, type = 'sine', slide) {
@@ -316,6 +353,25 @@ renderer.setAnimationLoop(() => {
   speed += (keys.ArrowUp ? 18 : keys.ArrowDown ? -40 : -4) * dt;
   speed = Math.max(0, Math.min(60 + save.speed * 6, speed));
   if (keys.ArrowUp) started = true;
+  if (drop && !foot && !result) {
+    speed = Math.max(0, speed - 45 * dt);
+    if (!speed && !y) { foot = true; hero.visible = parcel.visible = customer.visible = true; me.p.position.set(x + 1.6, 0, 0); }
+  }
+  if (foot) {
+    speed = 0;
+    const mx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), mz = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
+    const p = me.p.position;
+    let gx = mx, gz = mz;
+    if (drop && !result) {   // walk the package over by yourself
+      const dx = 7.6 - p.x, dz = -4 - p.z, d = Math.hypot(dx, dz);
+      if (d < .2) { parcel.position.set(.9, 1.15, .1); win(); } else { gx = dx / d * .6; gz = dz / d * .6; }
+    }
+    p.x = Math.max(-9.5, Math.min(9.5, p.x + gx * 4 * dt)); p.z = Math.max(-14, Math.min(4, p.z + gz * 4 * dt));
+    if (gx || gz) { me.p.rotation.y = Math.atan2(gx, gz); me.phase += dt * 9; }
+    const a = gx || gz ? Math.sin(me.phase) * .6 : 0;
+    me.legs[0].rotation.x = a; me.legs[1].rotation.x = -a; me.arms[0].rotation.x = -a;
+    swing -= dt; me.arms[1].rotation.x = swing > 0 ? -1.6 : a;
+  }
   if (result) speed = Math.max(0, speed - 30 * dt);
   msgTime -= dt; dist += speed * dt;
   ramp.position.z += speed * dt;
@@ -334,22 +390,22 @@ renderer.setAnimationLoop(() => {
   player.position.y = y + (y ? Math.sin(Math.min(roll % (Math.PI * 2), Math.PI)) : 0);
   player.rotation.z = -roll;
   for (const r of rivals) {
-    if (started) { r.v = Math.min(r.top * levels[level].rival, r.v + 16 * dt); r.d += r.v * dt; }
+    if (started) { r.v = Math.min(r.top * levels[level].rival + (dist - r.d > 60 ? 7 : 0), r.v + 17 * dt); r.d += r.v * dt; }
     r.car.position.set(r.lane, 0, dist - r.d);
     r.car.visible = r.car.position.z < 5 && r.car.position.z > -190;
-    if (!y && Math.abs(r.car.position.z) < 3.8 && Math.abs(r.lane - x) < 1.9) { speed = Math.min(speed, r.v * .7); if (bumpWait <= 0) { bumpWait = 2; strike('You hit a car!'); } x += x < r.lane ? -.3 : .3; }
+    if (!foot && !y && Math.abs(r.car.position.z) < 3.8 && Math.abs(r.lane - x) < 1.9) { speed = Math.min(speed, r.v * .7); if (bumpWait <= 0) { bumpWait = 2; strike('You hit a car!'); } x += x < r.lane ? -.3 : .3; }
   }
   const place = 1 + rivals.filter(r => r.d > dist).length;
   if (started && !result) {
     clockRun += dt;
     if (mission === 'getaway' && !chase) { strikes = 2; strike('Getaway!'); }
-    if (mission === 'delivery') { if (dist >= 1500) win(); else if (clockRun > 40) result = 'Too slow! Tap here or press R'; }
+    if (mission === 'delivery') { if (drop) {} else if (dist >= 1500) { if (!chase) handOver(); } else if (clockRun > 40) result = 'Too slow! Tap here or press R'; }
     if (mission === 'stunt' && rolls >= 3) win();
     if (mission === 'shady') {
       patrol.position.z += speed * dt;
       if (!seen && !chase && patrol.position.z > -3 && speed > 30) { seen = true; strikes = 2; strike('Patrol saw you!'); }
       if (patrol.position.z > 25) { patrol.position.set(Math.random() < .5 ? -8 : 8, 0, -180 - Math.random() * 150); seen = false; }
-      if (dist >= 2000 && !chase) win();
+      if (dist >= 2000 && !chase && !drop) handOver();
     }
   }
   if (mission === 'free' && !chase && !result && dist >= FINISH) result = `Finished ${place} of 4. Tap here or press R`;
@@ -382,21 +438,22 @@ renderer.setAnimationLoop(() => {
   for (const t of traffic) {
     t.position.z += (speed - 14) * dt;
     if (t.position.z > 20 || t.position.z < -190) { t.position.z = t.position.z > 20 ? -150 : 15; t.position.x = [-4.6, 0, 4.6][Math.floor(Math.random() * 3)]; }
-    if (!stun && y < 1.2 && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; strike('You hit a car!'); score = 0; t.position.z = -90; }
+    if (!stun && !foot && y < 1.2 && Math.abs(t.position.z) < 4 && Math.abs(t.position.x - x) < 2) { speed = 0; stun = 2; strike('You hit a car!'); score = 0; t.position.z = -90; }
   }
   score += speed * dt;
   if (chase) {
     const l = levels[level]; chaseTime += dt;
     // far back they surge to catch up; close in they keep creeping or charge if you slow down
-    const closing = gap > 9 ? 7 : Math.max(1.8, l.police - speed);
-    gap = Math.max(0, Math.min(14, gap - closing * dt * .5));
+    const closing = l.police + (gap > 9 ? 4 : 0) - speed;   // negative when you are faster
+    gap = Math.max(0, Math.min(30, gap - closing * dt * .2));
+    far = gap > 24 ? far + dt : 0;
     const steer = l.steer * dt;                      // they follow you across lanes
     police.position.x += Math.max(-steer, Math.min(steer, x - police.position.x));
     police.position.z = gap;
     const flash = Math.floor(chaseTime * 6) % 2; red.visible = !!flash; blue.visible = !flash;
     if (siren) { siren.frequency.value = chaseTime % 1 < .5 ? 650 : 900; sirenGain.gain.value = .06; }
     if (gap < 4 && Math.abs(police.position.x - x) < 2 && y < 1) arrest();
-    else if (chaseTime > l.escape) { endChase(); say('You lost them!'); if (mission === 'getaway') win(); }
+    else if (chaseTime > l.escape || far > 3) { endChase(); say('You lost them!'); if (mission === 'getaway') win(); }
   }
   if (busted) speed = 0;
   camera.position.set(x * .7, chase ? 6 : 2.8, chase ? 17 : busted ? 10 : 7.5);
@@ -405,7 +462,8 @@ renderer.setAnimationLoop(() => {
     engine.frequency.value = 40 + (speed % 20) * 5 + speed;   // rises and drops like gear changes
     playMusic();
   }
-  hud.textContent = result || `${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(2000 - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(40 - clockRun)) + 's, ' + Math.max(0, Math.round(1500 - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/3 · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil(levels[level].escape - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
+  hud.textContent = result || `${mission === 'free' ? 'Lap ' + Math.min(3, 1 + Math.floor(dist / 3000)) + '/3 · ' : ''}${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(2000 - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(40 - clockRun)) + 's, ' + Math.max(0, Math.round(1500 - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/3 · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil(levels[level].escape - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
+  if (foot) { const p = me.p.position; camera.position.set(p.x, 4, p.z + 7); camera.lookAt(p.x, 1, p.z - 2); }
   renderer.render(scene, camera);
 });
 </script>
