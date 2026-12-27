@@ -335,6 +335,7 @@ new GLTFLoader().setDRACOLoader(draco).load(
     const m = gltf.scene.children[0];
     m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     car.mesh.children.forEach(c => c.visible = false);
+    m.rotation.y = Math.PI;
     car.mesh.add(m);
     const wheels = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(n => m.getObjectByName(n)).filter(Boolean);
     if (wheels.length) car.mesh.userData.wheels = wheels;
@@ -653,10 +654,11 @@ function updateCar(dt) {
   const grip = 0.86 + save.grip * 0.03;
   const topSpeed = CFG.carTop + save.engine * 6;
 
-  car.steer += (steerInput - car.steer) * Math.min(1, dt * 8);
+  car.steer += (steerInput - car.steer) * Math.min(1, dt * 6);
+  car.steer = Math.max(-1, Math.min(1, car.steer));
   const speedFactor = Math.min(1, Math.abs(car.speed) / 18);
   const turnRate = 1.9 * speedFactor;
-  car.heading += car.steer * turnRate * dt * (car.speed < 0 ? -1 : 1);
+  if (Math.abs(car.speed) > 2) car.heading += car.steer * turnRate * dt * Math.sign(car.speed);
 
   if (throttle > 0) car.speed += enginePower * dt * (boost ? 1.7 : 1);
   else if (throttle < 0) car.speed -= 34 * dt;
@@ -698,6 +700,10 @@ function updateCar(dt) {
       shake = 0.3;
     }
   }
+  if (!isFinite(car.heading)) car.heading = 0;
+  if (!isFinite(car.speed)) car.speed = 0;
+  if (!isFinite(car.pos.x)) car.pos.x = 0;
+  if (!isFinite(car.pos.z)) car.pos.z = 0;
   car.mesh.position.set(car.pos.x, car.y, car.pos.z);
   car.mesh.rotation.y = car.heading;
   car.mesh.rotation.z = car.roll * 0.6;
@@ -970,11 +976,55 @@ const songs = [
 function startAudio() {
   if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
   audio = new (window.AudioContext || window.webkitAudioContext)();
-  engine = audio.createOscillator(); engine.type = 'triangle'; engine.frequency.value = 60;
-  engineFilter = audio.createBiquadFilter(); engineFilter.frequency.value = 600;
-  engineGain = audio.createGain(); engineGain.gain.value = 0.0;
-  engine.connect(engineFilter).connect(engineGain).connect(audio.destination);
-  engine.start();
+  engineGain = audio.createGain(); engineGain.gain.value = 0;
+  const master = audio.createGain(); master.gain.value = 0.9;
+  master.connect(audio.destination);
+  engineGain.connect(master);
+
+  engineFilter = audio.createBiquadFilter();
+  engineFilter.type = 'lowpass';
+  engineFilter.frequency.value = 400;
+  engineFilter.Q.value = 1.2;
+  engineFilter.connect(engineGain);
+
+  engine = audio.createOscillator();
+  engine.type = 'sawtooth';
+  engine.frequency.value = 55;
+  const engine2 = audio.createOscillator();
+  engine2.type = 'square';
+  engine2.frequency.value = 55 * 1.5;
+  const g2 = audio.createGain(); g2.gain.value = 0.35;
+  engine2.connect(g2).connect(engineFilter);
+
+  const sub = audio.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.value = 27.5;
+  const subG = audio.createGain(); subG.gain.value = 0.5;
+  sub.connect(subG).connect(engineGain);
+
+  engine.connect(engineFilter);
+  engine.start(); engine2.start(); sub.start();
+  engine.userData = { engine2, sub };
+
+  const rumbleBuf = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  const rd = rumbleBuf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < rd.length; i++) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.02 * white) / 1.02;
+    rd[i] = last * 3.5;
+  }
+  const rumble = audio.createBufferSource();
+  rumble.buffer = rumbleBuf; rumble.loop = true;
+  const rumbleFilter = audio.createBiquadFilter();
+  rumbleFilter.type = 'lowpass'; rumbleFilter.frequency.value = 180;
+  const rumbleGain = audio.createGain(); rumbleGain.gain.value = 0;
+  rumble.connect(rumbleFilter).connect(rumbleGain).connect(master);
+  rumble.start();
+  engine.userData.rumble = rumble;
+  engine.userData.rumbleGain = rumbleGain;
+  engine.userData.master = master;
+
   musicNext = audio.currentTime + 0.1;
 }
 function tone(freq, t, len, vol, type = 'sine', slide) {
@@ -1186,11 +1236,33 @@ renderer.setAnimationLoop(() => {
     damageFlash = Math.max(0, damageFlash - dt * 1.5);
   }
 
-  if (engine && engineGain) {
-    const targetFreq = 50 + Math.abs(car.speed) * 5.5 + (Math.abs(car.speed) % 20) * 3;
-    engine.frequency.value += (targetFreq - engine.frequency.value) * Math.min(1, dt * 5);
-    const targetGain = player.onFoot ? 0 : (0.02 + Math.min(0.08, Math.abs(car.speed) / 700));
-    engineGain.gain.value += (targetGain - engineGain.gain.value) * Math.min(1, dt * 5);
+  if (engine && engineGain && engine.userData) {
+    const spd = Math.abs(car.speed);
+    const gear = Math.min(4, Math.floor(spd / 22));
+    const gearMin = gear * 22;
+    const gearRange = 22;
+    const gearPos = (spd - gearMin) / gearRange;
+    const rpm = 0.25 + gearPos * 0.75;
+    const baseFreq = 42 + rpm * 110 + gear * 8;
+    const throttleNow = (keys.ArrowUp || keys.w || keys.W) ? 1 : 0;
+    const targetFreq = baseFreq + throttleNow * 14;
+    engine.frequency.value += (targetFreq - engine.frequency.value) * Math.min(1, dt * 8);
+    const e2 = engine.userData.engine2;
+    if (e2) {
+      const f2 = targetFreq * 1.5;
+      e2.frequency.value += (f2 - e2.frequency.value) * Math.min(1, dt * 8);
+    }
+    const sub = engine.userData.sub;
+    if (sub) sub.frequency.value = targetFreq * 0.5;
+    const targetCut = 280 + spd * 26 + throttleNow * 500;
+    engineFilter.frequency.value += (targetCut - engineFilter.frequency.value) * Math.min(1, dt * 6);
+    const targetGain = player.onFoot ? 0 : (0.05 + Math.min(0.11, spd / 600) + throttleNow * 0.03);
+    engineGain.gain.value += (targetGain - engineGain.gain.value) * Math.min(1, dt * 6);
+    const rg = engine.userData.rumbleGain;
+    if (rg) {
+      const tg = player.onFoot ? 0 : Math.min(0.09, spd / 900) + (boost ? 0.06 : 0);
+      rg.gain.value += (tg - rg.gain.value) * Math.min(1, dt * 6);
+    }
   }
   playMusic();
 
