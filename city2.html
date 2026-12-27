@@ -14,8 +14,10 @@ button{padding:14px 4px;border:0;border-radius:10px;background:#fffc;font:inheri
 </head>
 <body>
 <div id="hud">Press Gas to start</div>
+<canvas id="map" width="140" height="140" style="position:fixed;top:64px;right:10px;background:#0009;border-radius:10px"></canvas>
 <div id="pad">
 <button data-k="e">Get in / out</button><button data-k="f">Punch</button><button data-k="h">Horn</button><button data-k="r">Restart</button>
+<button data-k="n">Nitro</button><button data-k="m">Radio</button>
 <button data-k="arrowleft">Left</button><button data-k="arrowdown">Back</button><button data-k="arrowup">Gas</button><button data-k="arrowright">Right</button>
 </div>
 <script type="module">
@@ -61,13 +63,21 @@ function makePerson(c) {
   g.userData.arm = part(.08, .55, skin, 1.15, .36);
   return g;
 }
-const car = makeCar('#e10032'), police = makeCar('#f5f5f5'), me = makePerson('#fff');
+let car = makeCar('#e10032'); const mine = car;
+const police = makeCar('#f5f5f5'), me = makePerson('#fff');
 const lamp = box(1.2, .3, .4, '#00f', 0, 1.75, .2, police);
 const people = Array.from({ length: 70 }, () => {
   const p = makePerson(rnd(['#c1121f', '#ffb000', '#2a9d8f', '#3a56a8']));
   const x = -180 + 40 * Math.floor(Math.random() * 10), z = -180 + 40 * Math.floor(Math.random() * 9) + Math.random() * 40;
   p.position.set(x + 14, 0, z); p.userData.dir = rnd([-1, 1]); return p;
 });
+const traffic = Array.from({ length: 16 }, (_, i) => {
+  const t = makeCar(rnd(['#1e90ff', '#ffb000', '#00c27a', '#f5f5f5', '#8a2be2']));
+  t.position.set(-160 + 40 * (i % 9) + 3, 0, -180 + Math.random() * 360); t.userData.v = 9; return t;
+});
+let health = 100, fuel = 100, station = 0;
+const stations = [['Sunset House', .12, [220, 262, 330]], ['Hustle Beats', .16, [147, 175, 220]], ['Night Speed', .09, [330, 392, 494]], ['Radio off']];
+const map = document.getElementById('map').getContext('2d');
 const marker = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 30, 16, 1, true), new THREE.MeshBasicMaterial({ color: '#ffe600', transparent: true, opacity: .4, side: THREE.DoubleSide }));
 scene.add(marker);
 
@@ -80,8 +90,8 @@ function place() {   // a random spot on a road
 }
 function reset() {
   speed = heading = hits = job = cash = safe = 0; foot = chase = carrying = over = false;
-  car.position.set(0, 0, 20); police.visible = me.visible = false; msg = jobs[0];
-  people.forEach(p => { p.rotation.x = 0; p.userData.down = false; });
+  car.position.set(0, 0, 20); health = fuel = 100; police.visible = me.visible = false; msg = jobs[0];
+  people.forEach(p => { p.rotation.x = 0; p.userData.down = p.userData.angry = false; p.userData.hp = 2; });
   place();
 }
 
@@ -103,11 +113,16 @@ function sounds() {
   engine.frequency.value = foot ? 1 : 45 + Math.abs(speed) * 4;
   if (chase) lamp.material.color.set(audio.currentTime % .6 < .3 ? '#f00' : '#00f');
   if (next < audio.currentTime) next = audio.currentTime;
-  while (next < audio.currentTime + .15) {   // house beat, plus siren in a chase
-    if (step % 4 === 0) note(55, .2, .35, 'sine', next);
-    if (step % 4 === 2) note(rnd([220, 262, 330]), .15, .05, 'triangle', next);
+  const [, gap, chord] = stations[station];
+  if (next < audio.currentTime) next = audio.currentTime;
+  while (next < audio.currentTime + .15) {
+    if (gap) {
+      if (step % 4 === 0) note(55, .2, .35, 'sine', next);
+      if (step % 4 === 2) note(rnd(chord), .18, .07, 'triangle', next);
+      if (step % 8 === 4) note(180, .08, .12, 'square', next);
+    }
     if (chase && step % 4 === 0) note(step % 8 ? 900 : 650, .4, .06, 'square', next);
-    next += .12; step++;
+    next += gap || .12; step++;
   }
 }
 
@@ -119,15 +134,21 @@ const keys = {};
 function press(k) {
   startAudio(); keys[k] = true;
   if (k === 'r') reset();
+  if (k === 'm') station = (station + 1) % stations.length;
   if (k === 'h') { note(370, .4, .1, 'sawtooth'); note(466, .4, .1, 'sawtooth'); }
   if (k === 'e' && !over) {
     if (!foot && Math.abs(speed) < 4) { foot = true; speed = 0; me.visible = true; me.position.set(car.position.x + Math.cos(heading) * 2, 0, car.position.z - Math.sin(heading) * 2); }
-    else if (foot && me.position.distanceTo(car.position) < 4) { foot = false; me.visible = false; }
+    else if (foot) {   // get into yours, or take any car nearby
+      const c = [car, ...traffic].find(c => c.position.distanceTo(me.position) < 4);
+      if (!c) return;
+      if (c !== car) { car.userData.v = 0; traffic.splice(traffic.indexOf(c), 1, car); car = c; heading = c.rotation.y; msg = 'New ride!'; }
+      foot = false; me.visible = false;
+    }
   }
   if (k === 'f' && foot) {
     me.userData.swing = .3;
     const p = people.find(p => !p.userData.down && p.position.distanceTo(me.position) < 2.5);
-    if (p) hurt(p);
+    if (p) { note(110, .12, .3); p.userData.angry = true; if (--p.userData.hp <= 0) hurt(p); }
   }
 }
 addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) e.preventDefault(); if (!e.repeat) press(e.key.toLowerCase()); });
@@ -149,7 +170,9 @@ renderer.setAnimationLoop(() => {
       me.rotation.y += turn * 3 * dt; speed = gas * 6;
     } else {
       speed += gas * 22 * dt; if (!gas) speed *= .98;
-      speed = Math.max(-10, Math.min(34, speed));
+      const boost = keys.n && fuel > 0 && speed > 3;
+      fuel = Math.max(0, Math.min(100, fuel + (boost ? -35 : 8) * dt)); if (boost) speed += 30 * dt;
+      speed = Math.max(-10, Math.min(boost ? 50 : 34, speed));
       heading += turn * dt * Math.max(-1, Math.min(1, speed / 10)) * 2; car.rotation.y = heading;
     }
     const a = body.rotation.y, nx = body.position.x - Math.sin(a) * speed * dt, nz = body.position.z - Math.cos(a) * speed * dt;
@@ -159,12 +182,25 @@ renderer.setAnimationLoop(() => {
   me.userData.arm.rotation.x = me.userData.swing ? 1.6 : 0; me.userData.arm.position.z = me.userData.swing ? -.3 : 0;
   me.userData.legs.forEach((l, i) => l.rotation.x = foot && speed ? Math.sin(clock.elapsedTime * 10 + i * Math.PI) * .6 : 0);
   for (const p of people) {
-    if (p.userData.down) continue;
+    if (p.userData.down || (p.userData.angry && foot)) continue;
     p.position.z += p.userData.dir * 1.5 * dt;
     if (Math.abs(p.position.z) > 190) p.userData.dir *= -1;
     p.rotation.y = p.userData.dir > 0 ? Math.PI : 0;
     if (!foot && Math.abs(speed) > 5 && p.position.distanceTo(car.position) < 2) hurt(p);
   }
+  for (const t of traffic) {
+    const ahead = t.position.distanceTo(body.position) < 7;
+    if (!ahead && t.userData.v) { t.position.z -= t.userData.v * dt; t.rotation.y = 0; if (t.position.z < -190) t.position.z = 190; }
+    if (!foot && t.position.distanceTo(car.position) < 3 && Math.abs(speed) > 6) { health -= Math.abs(speed) * .4; speed *= -.4; }
+  }
+  for (const p of people) {   // angry people hit back
+    if (over || p.userData.down || !p.userData.angry || !foot) continue;
+    const d = p.position.distanceTo(me.position);
+    if (d < 2.5) { health -= 12 * dt; p.userData.arm.rotation.x = Math.sin(clock.elapsedTime * 12) + 1; }
+    else if (d < 15) p.position.lerp(me.position, 2.5 * dt / d);
+  }
+  if (health <= 0 && !over) { over = true; msg = 'Knocked out! Press R'; }
+  health = Math.min(100, health + dt);
   if (chase && !over) {
     const dx = body.position.x - police.position.x, dz = body.position.z - police.position.z, d = Math.hypot(dx, dz) || 1;
     const px = police.position.x + dx / d * 17 * dt, pz = police.position.z + dz / d * 17 * dt;
@@ -187,7 +223,12 @@ renderer.setAnimationLoop(() => {
   camera.lookAt(at.x, 1.5, at.z);
   const rel = Math.atan2(-(flat.x - at.x), -(flat.z - at.z)) - a, turnTo = Math.atan2(Math.sin(rel), Math.cos(rel));
   const way = Math.abs(turnTo) < .5 ? '↑ ahead' : Math.abs(turnTo) > 2.4 ? '↓ behind' : turnTo > 0 ? '← left' : '→ right';
-  hud.textContent = `R${cash} · ${msg} · ${carrying ? 'Drop-off' : 'Pick-up'} ${Math.round(Math.hypot(flat.x - at.x, flat.z - at.z))} m ${way}`;
+  hud.textContent = `Health ${Math.max(0, Math.round(health))} · Nitro ${Math.round(fuel)} · ${stations[station][0]} · R${cash} · ${msg} · ${carrying ? 'Drop-off' : 'Pick-up'} ${Math.round(Math.hypot(flat.x - at.x, flat.z - at.z))} m ${way}`;
+  map.clearRect(0, 0, 140, 140);
+  const dot = (p, c, r) => { map.fillStyle = c; map.beginPath(); map.arc(70 + p.x * .34, 70 + p.z * .34, r, 0, 7); map.fill(); };
+  map.fillStyle = '#fff3'; for (let i = -200; i <= 200; i += 40) { map.fillRect(70 + i * .34, 2, 1, 136); map.fillRect(2, 70 + i * .34, 136, 1); }
+  traffic.forEach(t => dot(t.position, '#aaa', 2)); dot(marker.position, '#ffe600', 5); dot(body.position, '#fff', 4);
+  if (chase) dot(police.position, '#f33', 4);
   sounds();
   renderer.render(scene, camera);
 });
