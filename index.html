@@ -351,25 +351,58 @@ function paintCar(color) {
 }
 
 const keys = {};
+const padButtons = document.querySelectorAll('button[data-k]');
+const heldKeys = new Set();
+
+function normalizeKey(raw) {
+  if (raw === 'Up') return 'ArrowUp';
+  if (raw === 'Down') return 'ArrowDown';
+  if (raw === 'Left') return 'ArrowLeft';
+  if (raw === 'Right') return 'ArrowRight';
+  if (raw === 'Esc') return 'Escape';
+  return raw;
+}
+function setKey(k, down) {
+  if (down) { keys[k] = true; heldKeys.add(k); }
+  else { keys[k] = false; heldKeys.delete(k); }
+}
+function clearAllKeys() {
+  for (const k of heldKeys) keys[k] = false;
+  heldKeys.clear();
+  for (const k in keys) keys[k] = false;
+}
+
 addEventListener('keydown', e => {
   startAudio();
-  keys[e.key] = true;
-  if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();
+  const k = normalizeKey(e.key);
+  keys[k] = true;
+  if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
+  const lk = k.toLowerCase();
+  if (lk === 'm' && !e.repeat) nextSong();
+  if (lk === 'r' && !e.repeat && result) restart();
+  if (lk === 'e' && !e.repeat) toggleFoot();
+  if (lk === 'f' && !e.repeat) punch();
+  if (lk === 'p' && !e.repeat) setPause(!paused);
+  if (lk === 'h' && !e.repeat) horn();
 });
-addEventListener('keyup', e => keys[e.key] = false);
-addEventListener('keydown', e => {
-  const k = e.key.toLowerCase();
-  if (k === 'm' && !e.repeat) nextSong();
-  if (k === 'r' && !e.repeat && result) restart();
-  if (k === 'e' && !e.repeat) toggleFoot();
-  if (k === 'f' && !e.repeat) punch();
-  if (k === 'p' && !e.repeat) setPause(!paused);
-  if (k === 'h' && !e.repeat) horn();
-});
-for (const b of document.querySelectorAll('button[data-k]')) {
+addEventListener('keyup', e => { keys[normalizeKey(e.key)] = false; });
+addEventListener('blur', clearAllKeys);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllKeys(); });
+
+for (const b of padButtons) {
   const k = b.dataset.k;
-  b.onpointerdown = e => { e.preventDefault(); startAudio(); keys[k] = true; };
-  b.onpointerup = b.onpointerleave = b.onpointercancel = () => { keys[k] = false; };
+  const down = e => {
+    e.preventDefault();
+    startAudio();
+    if (b.setPointerCapture) { try { b.setPointerCapture(e.pointerId); } catch {} }
+    setKey(k, true);
+  };
+  const up = e => { e.preventDefault(); setKey(k, false); };
+  b.addEventListener('pointerdown', down);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+  b.addEventListener('lostpointercapture', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
 }
 
 function makePerson(shirt, skin, trousers) {
@@ -592,15 +625,21 @@ function damage(amount) {
   car.health = Math.max(0, car.health - amount);
   damageFlash = Math.min(1, damageFlash + amount / 40);
   if (car.health <= 0 && !result) {
-    result = 'WRECKED'; showOver('WRECKED', 'Your car is destroyed. Press R to restart.');
+    result = 'WRECKED';
+    clearMission();
+    clearPolice();
     addWanted(2);
+    showOver('WRECKED', 'Your car is destroyed. Press R to restart.');
   }
 }
 function arrest() {
   if (result) return;
-  result = 'BUSTED'; car.speed = 0; car.vel.set(0, 0, 0);
-  showOver('BUSTED', 'The cops got you. Press R to restart.');
+  result = 'BUSTED';
+  car.speed = 0; car.vel.set(0, 0, 0);
+  clearMission();
+  clearPolice();
   wanted.level = 0;
+  showOver('BUSTED', 'The cops got you. Press R to restart.');
 }
 
 function updateCar(dt) {
@@ -833,16 +872,20 @@ function updateMission(dt) {
       const d = Math.hypot(car.pos.x - t.pos.x, car.pos.z - t.pos.z);
       if (d < t.r) { winMission(); return; }
     }
-    if (missionTimer <= 0) { result = 'TIME UP'; showOver('TIME UP', 'Press R to restart.'); }
+    if (missionTimer <= 0) {
+      result = 'TIME UP';
+      clearMission();
+      clearPolice();
+      showOver('TIME UP', 'Press R to restart.');
+    }
   }
   if (mission === 'survive') {
     missionTimer -= dt;
     if (missionTimer <= 0) winMission();
   }
   if (mission === 'collect') {
-    let taken = 0;
     for (const t of missionTargets) {
-      if (t.taken) { taken++; continue; }
+      if (t.taken) continue;
       t.mesh.rotation.y += dt * 1.5;
       const d = Math.hypot(car.pos.x - t.pos.x, car.pos.z - t.pos.z);
       if (d < t.r) {
@@ -856,11 +899,12 @@ function updateMission(dt) {
 }
 function winMission() {
   if (result) return;
+  result = 'MISSION COMPLETE';
   const coins = missionList[mission].coins;
   save.coins += coins; store();
-  result = 'MISSION COMPLETE';
-  showOver('MISSION COMPLETE', `+${coins} coins. Press R to continue.`);
+  clearMission();
   clearPolice();
+  showOver('MISSION COMPLETE', `+${coins} coins. Press R to continue.`);
 }
 
 const mmCanvas = document.querySelector('#minimap canvas');
@@ -1067,18 +1111,21 @@ function openMenu() {
 }
 
 function restart() {
+  mission = 'free';
   result = '';
   car.pos.set(0, 0, 0); car.vel.set(0, 0, 0); car.heading = 0; car.speed = 0;
   car.y = 0; car.vy = 0; car.roll = 0; car.health = 100; car.nitro = 100;
   car.mesh.visible = true;
   player.onFoot = false; player.mesh.visible = false;
-  wanted.level = 0; wanted.heat = 0; wanted.cooldown = 0; clearPolice();
+  wanted.level = 0; wanted.heat = 0; wanted.cooldown = 0;
+  clearPolice();
   clearMission();
   missionTimer = 0; missionScore = 0;
   overlay.style.display = 'none';
   countdown = 3;
   document.getElementById('dmg').style.boxShadow = 'inset 0 0 0px #ff000000';
   damageFlash = 0; shake = 0;
+  clearAllKeys();
 }
 
 function renderWanted() {
