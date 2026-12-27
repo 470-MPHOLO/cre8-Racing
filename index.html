@@ -97,11 +97,16 @@ function person(parent, x, z) {
 let theme = null;
 function zoneAt(m) { if (theme !== null) return theme; return Math.floor(m / 800) % 3; }   // 0 city, 1 mountains, 2 desert
 const grounds = ['#4a3b55', '#3f6b35', '#c99a5b'].map(c => new THREE.Color(c));
+for (const s of [-1, 1]) {
+  box(3.2, .12, 600, '#8d8794', s * 8.7, .02, -200);
+  box(.25, .22, 600, '#d9d4dc', s * 7.05, .06, -200);
+  box(.16, .02, 600, '#f4f4f4', s * 6.5, .012, -200);
+}
 const moving = [];   // scenery that scrolls towards you and loops
 for (let i = 0; i < 24; i++) {
   const row = new THREE.Group(); row.position.z = -i * 8; scene.add(row); moving.push(row);
   for (const s of [-1, 1]) {
-    box(.15, .02, 3, '#ffe066', s * 2.3, .02, 0, row, '#554400');
+    for (const z of [-2, 2]) box(.16, .02, 2, '#f4f4f4', s * 2.3, .012, z, row);
     person(row, s * (8 + Math.random() * 1.5), Math.random() * 6 - 3);
     const zones = [0, 1, 2].map(n => { const g = new THREE.Group(); g.visible = n === 0; row.add(g); return g; });
     row.userData[s] = zones;
@@ -155,7 +160,32 @@ const hero = new THREE.Group(); scene.add(hero); person(hero, 0, 0);
 const me = walkers.pop(); hero.visible = false;   // you, not one of the walkers
 let foot = false, swing = 0, drop = false;
 const parcel = box(.45, .35, .35, '#a0703c', 0, 1.15, .35, me.p); parcel.visible = false;
-const customer = new THREE.Group(); scene.add(customer); person(customer, 8.5, -4); walkers.pop(); customer.visible = false;
+const customer = new THREE.Group(); scene.add(customer); person(customer, 8.1, -4); walkers.pop().p.rotation.y = -Math.PI / 2; customer.visible = false;
+let needPick = false, task = null, wait = 0;
+const depot = new THREE.Group(); depot.visible = false; scene.add(depot);
+box(3, 4, 8, '#b5523b', 12, 2, -4, depot); box(1.6, .2, 8.4, '#ffd166', 10, 3, -4, depot);
+box(.1, 2.4, 1.6, '#3a2418', 10.45, 1.2, -5.5, depot);
+for (const [y, z] of [[.4, -1], [.4, -2], [1.1, -1.5]]) box(.7, .7, .7, '#a0703c', 10, y, z, depot);
+const signCanvas = document.createElement('canvas'); signCanvas.width = 256; signCanvas.height = 64;
+const signTexture = new THREE.CanvasTexture(signCanvas);
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.25), new THREE.MeshBasicMaterial({ map: signTexture }));
+sign.position.set(10.4, 4.6, -4); sign.rotation.y = -Math.PI / 2; depot.add(sign);
+function setSign(text) {
+  const g = signCanvas.getContext('2d'); g.fillStyle = '#14081f'; g.fillRect(0, 0, 256, 64);
+  g.fillStyle = '#ffd166'; g.font = 'bold 30px system-ui'; g.textAlign = 'center'; g.fillText(text, 128, 42);
+  signTexture.needsUpdate = true;
+}
+function carry(who) {   // the package really moves from one person to the other
+  if (who === 'driver') { me.p.add(parcel); parcel.position.set(0, 1.15, .35); }
+  else { customer.add(parcel); parcel.position.set(7.75, 1.15, -4); }
+  parcel.visible = true;
+}
+function visit(kind) {
+  task = { kind, stage: 'walk' }; drop = foot = true; hero.visible = customer.visible = depot.visible = true;
+  me.p.position.set(x + 1.6, 0, 0);
+  setSign(kind === 'drop' ? 'DROP-OFF' : mission === 'shady' ? 'BOSS K' : 'PICKUP');
+  carry(kind === 'drop' ? 'driver' : 'other');
+}
 function handOver() {
   drop = true; foot = false; say('Drop-off point. Pulling over…');
 }
@@ -324,7 +354,7 @@ function restart() {
   const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5] }[mission];
   theme = zone; scene.background.set(sky); scene.fog.color.set(sky); sun.intensity = light;
   ground.material.color.copy(grounds[zone ?? 0]);
-  drop = false; parcel.visible = customer.visible = false;
+  drop = false; task = null; needPick = mission === 'delivery' || mission === 'shady'; parcel.visible = customer.visible = depot.visible = false;
   foot = false; hero.visible = false;
   clockRun = rolls = 0; patrol.position.set(-8, 0, -150); patrol.visible = mission === 'shady'; seen = false;
   endChase(); busted = false; officer.visible = false; document.getElementById('over').style.display = 'none';
@@ -433,22 +463,36 @@ renderer.setAnimationLoop(() => {
   speed = Math.max(0, Math.min(60 + save.speed * 6 + (keys.n && fuel > 0 ? 20 : 0), speed));
   const boost = (keys.n || keys.N) && fuel > 0 && speed > 5 && !foot;
   if (boost) { speed += 35 * dt; fuel -= 35 * dt; } else fuel = Math.min(100, fuel + 7 * dt);
+  if (needPick) { needPick = false; visit('pick'); }
+  if (task) count = 3;
   if (count > 0) { count -= dt; speed = 0; started = false; }
-  document.getElementById('count').textContent = count > 0 ? Math.ceil(count) : count > -.8 ? 'GO!' : '';
+  document.getElementById('count').textContent = task ? '' : count > 0 ? Math.ceil(count) : count > -.8 ? 'GO!' : '';
   if (count <= 0 && count > -.8) count -= dt;
   if (keys.ArrowUp) started = true;
   if (drop && !foot && !result) {
     speed = Math.max(0, speed - 45 * dt);
-    if (!speed && !y) { foot = true; hero.visible = parcel.visible = customer.visible = true; me.p.position.set(x + 1.6, 0, 0); }
+    if (!speed && !y) visit('drop');
   }
   if (foot) {
     speed = 0;
     const mx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), mz = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
     const p = me.p.position;
     let gx = mx, gz = mz;
-    if (drop && !result) {   // walk the package over by yourself
-      const dx = 7.6 - p.x, dz = -4 - p.z, d = Math.hypot(dx, dz);
-      if (d < .2) { parcel.position.set(.9, 1.15, .1); win(); } else { gx = dx / d * .6; gz = dz / d * .6; }
+    if (task) {
+      const tx = task.stage === 'back' ? x + 1.6 : 7.3, tz = task.stage === 'back' ? 0 : -4;
+      const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+      gx = gz = 0;
+      if (task.stage === 'swap') {
+        me.p.rotation.y = Math.PI / 2;
+        if ((wait -= dt) < 0) {
+          if (task.kind === 'drop') { task = null; win(); }
+          else task.stage = 'back';
+        }
+      } else if (d > .2) { gx = dx / d * .7; gz = dz / d * .7; }
+      else if (task.stage === 'walk') {
+        task.stage = 'swap'; wait = 2; carry(task.kind === 'drop' ? 'other' : 'driver');
+        say(task.kind === 'drop' ? 'Customer: “Got it. Here is your money.”' : mission === 'shady' ? 'Boss K: “Don’t open it.”' : 'Sender: “Handle it with care.”');
+      } else { task = null; foot = drop = false; hero.visible = customer.visible = depot.visible = parcel.visible = false; count = 3; }
     }
     p.x = Math.max(-9.5, Math.min(9.5, p.x + gx * 4 * dt)); p.z = Math.max(-150, Math.min(10, p.z + gz * 5 * dt));
     if (gx || gz) { me.p.rotation.y = Math.atan2(gx, gz); me.phase += dt * 9; }
@@ -551,7 +595,7 @@ renderer.setAnimationLoop(() => {
     engine.frequency.value = 40 + (speed % 20) * 5 + speed;   // rises and drops like gear changes
     playMusic();
   }
-  hud.textContent = result || `${mission === 'free' ? 'Lap ' + Math.min(3, 1 + Math.floor(dist / 3000)) + '/3 · ' : ''}${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(TUNE.shadyMetres - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(TUNE.deliverySeconds - clockRun)) + 's, ' + Math.max(0, Math.round(TUNE.deliveryMetres - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/' + TUNE.stuntRolls + ' · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Nitro ${Math.round(fuel)}% · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil((mission === 'getaway' ? TUNE.getawaySeconds : levels[level].escape) - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
+  hud.textContent = result || `${task ? msg + ' · ' : ''}${mission === 'free' ? 'Lap ' + Math.min(3, 1 + Math.floor(dist / 3000)) + '/3 · ' : ''}${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(TUNE.shadyMetres - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(TUNE.deliverySeconds - clockRun)) + 's, ' + Math.max(0, Math.round(TUNE.deliveryMetres - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/' + TUNE.stuntRolls + ' · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Nitro ${Math.round(fuel)}% · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil((mission === 'getaway' ? TUNE.getawaySeconds : levels[level].escape) - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
   if (foot) { const p = me.p.position; camera.position.set(p.x, 4, p.z + 7); camera.lookAt(p.x, 1, p.z - 2); }
   camera.fov += (55 + (foot ? 0 : speed * .2) - camera.fov) * .1; camera.updateProjectionMatrix();
   shake = Math.max(0, shake - dt);
