@@ -1251,6 +1251,101 @@ renderer.setAnimationLoop(() => {
 });
 
 renderWanted();
+// ===== UPGRADE: street race + fixes =====
+missionList.race = { name: 'Street Race', coins: 300 };
+const route = [[0,60],[0,180],[120,180],[120,60],[60,60],[60,0],[0,0]], LAPS = 2;
+const rivals = []; let gate = 0;
+
+function placeRing() {
+  missionTargets.forEach(t => scene.remove(t.mesh));
+  const [x, z] = route[gate % route.length];
+  missionTargets = [{ mesh: makeRing(x, z, '#5ce1e6'), pos: new THREE.Vector3(x, 0, z) }];
+}
+function updateRace(dt) {
+  const total = route.length * LAPS;
+  for (const r of rivals) {
+    const [x, z] = route[r.gate % route.length];
+    const dx = x - r.mesh.position.x, dz = z - r.mesh.position.z, d = Math.hypot(dx, dz), move = r.speed * dt;
+    if (d <= move) r.gate++;
+    else { r.mesh.position.x += dx / d * move; r.mesh.position.z += dz / d * move; r.mesh.rotation.y = Math.atan2(dx, dz); }
+    if (r.gate >= total) {
+      result = 'RACE LOST'; clearMission(); clearPolice();
+      return showOver('RACE LOST', 'A rival finished first.');
+    }
+  }
+  const ring = missionTargets[0].pos;
+  if (!player.onFoot && Math.hypot(car.pos.x - ring.x, car.pos.z - ring.z) < 8) {
+    if (++gate >= total) return winMission();
+    toast('Checkpoint ' + gate + '/' + total); placeRing();
+  }
+}
+
+const oldStart = startMission;
+startMission = name => {
+  if (name !== 'race') return oldStart(name);
+  oldStart('free'); mission = 'race'; gate = 0; placeRing();
+  [['#1e90ff', 28, -4], ['#ffb000', 32, 4], ['#00c27a', 36, -7]].forEach(([colour, speed, side]) => {
+    const mesh = makeCarMesh(colour); mesh.position.set(side, 0, 0); scene.add(mesh);
+    rivals.push({ mesh, speed, gate: 0 });
+  });
+  toast('STREET RACE: 2 laps, follow the blue rings');
+};
+const oldClear = clearMission;
+clearMission = () => { rivals.forEach(r => scene.remove(r.mesh)); rivals.length = 0; oldClear(); };
+
+// countdown holds everything until it reaches zero
+const oldMission = updateMission, oldCar = updateCar, oldWalk = updateFoot, oldCops = updateWanted;
+updateMission = dt => { if (countdown > 0) return; if (mission !== 'race') return oldMission(dt); if (!result) updateRace(dt); };
+updateCar = dt => {
+  if (countdown <= 0) return oldCar(dt);
+  car.mesh.position.copy(car.pos); car.mesh.rotation.set(0, car.heading, 0);
+};
+updateWanted = dt => { if (countdown <= 0) oldCops(dt); };
+// steady camera on foot, so Up is always forward
+let facing = 0;
+updateFoot = dt => { player.heading = facing; oldWalk(dt); facing = player.heading; player.heading = Math.PI; };
+
+const oldHud = renderWanted;
+renderWanted = () => {
+  oldHud();
+  if (mission === 'race') document.getElementById('mission').textContent = `Street Race · checkpoint ${gate}/${route.length * LAPS}`;
+};
+// your car stays put when you get out
+const oldExit = toggleFoot;
+toggleFoot = () => { oldExit(); car.mesh.visible = true; };
+// punches knock people down
+const oldPunch = punch;
+punch = () => {
+  if (!player.onFoot || player.swing > 0) return;
+  oldPunch();
+  const hit = peds.find(p => !p.down && p.pos.distanceTo(player.pos) < 2.2);
+  if (hit) { hit.down = true; hit.mesh.rotation.x = -Math.PI / 2; addWanted(1); }
+};
+// police stay for the whole Survive mission
+const oldWanted = addWanted;
+addWanted = n => { oldWanted(n); if (mission === 'survive') wanted.cooldown = 61; };
+// engine sound
+let engine;
+const oldMusic = playMusic;
+playMusic = () => {
+  oldMusic();
+  if (!audio) return;
+  if (!engine) {
+    engine = audio.createOscillator(); engine.type = 'triangle';
+    const g = audio.createGain(); g.gain.value = 0.06;
+    engine.connect(g).connect(audio.destination); engine.start();
+  }
+  engine.frequency.value = player.onFoot ? 0 : 45 + Math.abs(car.speed) * 2.2;
+};
+// buttons for phones
+const extra = document.createElement('div');
+extra.style.cssText = 'position:fixed;bottom:76px;right:10px;display:flex;gap:6px';
+for (const [label, act] of [['Get out / in', () => toggleFoot()], ['Punch', () => punch()], ['Horn', () => horn()]]) {
+  const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
+  b.onclick = () => { startAudio(); if (!paused) act(); };
+  extra.append(b);
+}
+document.body.insertBefore(extra, document.getElementById('overlay'));
 </script>
 </body>
 </html>
