@@ -32,7 +32,7 @@ button{flex:1;padding:18px;border:0;border-radius:10px;background:#fffc;font:inh
 <div style="position:fixed;bottom:150px;right:12px;display:flex;gap:8px"><button id="horn">Horn (H)</button><button data-k="n">Nitro</button><button id="pause">Pause</button></div>
 <div class="bar" style="top:0"></div><div class="bar" style="bottom:0"></div>
 <style>.bar{position:fixed;left:0;right:0;height:0;background:#000;transition:height .4s;pointer-events:none}</style>
-<div id="quiz" style="position:fixed;top:140px;left:12px;right:12px;text-align:center;font-size:20px;text-shadow:0 2px 6px #000;pointer-events:none"></div>
+<div id="story" style="position:fixed;top:180px;left:16px;right:16px;text-align:center;font-size:20px;color:#ffb3b3;text-shadow:0 2px 8px #000;pointer-events:none"></div>
 <div id="pad">
   <button data-k="ArrowLeft">Left</button><button data-k="ArrowDown">Brake</button>
   <button data-k=" ">Stunt</button><button data-k="ArrowUp">Gas</button><button data-k="ArrowRight">Right</button>
@@ -153,6 +153,7 @@ for (const lx of [-.15, .15]) box(.2, .8, .22, '#0b132b', lx, .4, 0, officer);
 box(.9, .16, .16, '#14213d', -.65, 1.45, 0, officer); box(.3, .14, .14, '#050505', -1.2, 1.5, 0, officer); box(.1, .22, .12, '#050505', -1.1, 1.38, 0, officer);
 function quiet() { if (sirenGain) sirenGain.gain.value = 0; }
 function strike(why) {
+  if (mission === 'midnight') return say('Careful!');
   if (chase || result) return;
   strikes++; say(why + ' Strike ' + strikes + '/3');
   if (strikes < 3) return;
@@ -299,7 +300,7 @@ let mission = 'free', clockRun = 0, rolls = 0, body;
 function paint() { if (body) body.material.color.set(save.paint); }
 function win() {
   const prize = missions[mission].coins; save.coins += prize; store(); endChase();
-  const stars = 1 + (crashes === 0) + (right > 0 || rolls > 0);
+  const stars = 1 + (crashes === 0) + (rolls > 0);
   save.stars = { ...save.stars, [mission]: Math.max(stars, save.stars?.[mission] || 0) }; store();
   result = `Mission done! ${'★'.repeat(stars)}${'☆'.repeat(3 - stars)} +${prize} coins. Tap here or press R`;
 }
@@ -381,8 +382,8 @@ function moveCrossers(dt) {
   }
 }
 
-// ===== Kids mode, code gates, coin trails and stars =====
-let kids = false, crashes = 0, right = 0, gateAt = 350, asking = null, nextQ = 0;
+// ===== Kids mode, coin trails and stars =====
+let kids = false, crashes = 0, right = 0;
 try { kids = localStorage.getItem('drive-kids') === '1'; } catch {}
 const adultTalk = JSON.parse(JSON.stringify(talk));
 const kidTalk = {
@@ -403,46 +404,12 @@ kidsButton.id = 'kids'; kidsButton.style.cssText = 'flex:none;padding:12px 24px'
 document.getElementById('title').append(kidsButton);
 kidsButton.onclick = () => { kids = !kids; try { localStorage.setItem('drive-kids', kids ? '1' : '0'); } catch {} applyKids(); restart(); kidsButton.blur(); };
 
-const questions = [
-  ['What is 2 + 3 * 4?', '14', '20', '24'], ['x = 5, then x += 2. What is x?', '7', '5', '52'],
-  ['Which one repeats code?', 'loop', 'variable', 'comment'], ['for i in range(3) runs how many times?', '3', '2', '4'],
-  ['Which is a string?', '"42"', '42', 'True'], ['HTML is used for a page’s…', 'structure', 'style', 'database'],
-  ['CSS changes how a page…', 'looks', 'saves', 'connects'], ['10 % 3 equals', '1', '3', '0'],
-  ['A list’s first index is usually', '0', '1', '-10'], ['not True is', 'False', 'True', 'None']];
-const gates = [-4.6, 0, 4.6].map(gx => {
-  const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 96;
-  const texture = new THREE.CanvasTexture(canvas);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 1.4), new THREE.MeshBasicMaterial({ map: texture }));
-  mesh.position.set(gx, 2.6, -150); mesh.visible = false; scene.add(mesh);
-  return { mesh, canvas, texture, correct: false };
-});
-function ask3() {
-  const [q, good, ...bad] = questions[nextQ++ % questions.length];
-  const answers = [good, ...bad].map(t => ({ t, ok: t === good })).sort(() => Math.random() - .5);
-  gates.forEach((g, i) => {
-    const c = g.canvas.getContext('2d'); c.fillStyle = '#14081f'; c.fillRect(0, 0, 256, 96);
-    c.fillStyle = '#5ce1e6'; c.font = 'bold 38px system-ui'; c.textAlign = 'center'; c.fillText(answers[i].t, 128, 62);
-    g.texture.needsUpdate = true; g.correct = answers[i].ok; g.mesh.position.z = -150; g.mesh.visible = true;
-  });
-  asking = q;
-}
 const coins = Array.from({ length: 6 }, () => {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(.45, .45, .12, 16), new THREE.MeshStandardMaterial({ color: '#ffd400', emissive: '#805f00' }));
   m.rotation.x = Math.PI / 2; scene.add(m); return { m, taken: false };
 });
 let lastRamp = 0;
 function extras(dt) {
-  if (!task && !chase && !result && !asking && dist > gateAt) ask3();
-  if (asking) {
-    for (const g of gates) g.mesh.position.z += speed * dt;
-    if (gates[0].mesh.position.z > 0) {
-      const lane = gates.reduce((a, b) => Math.abs(b.mesh.position.x - x) < Math.abs(a.mesh.position.x - x) ? b : a);
-      if (lane.correct) { right++; fuel = 100; score += 300; speed += 8; say('Correct! Nitro refilled'); }
-      else { speed *= .6; say('Not quite. Try the next one'); }
-      asking = null; gates.forEach(g => g.mesh.visible = false); gateAt = dist + 500;
-    }
-  }
-  document.getElementById('quiz').textContent = asking ? asking + ' Drive under the answer.' : '';
   if (ramp.position.z < lastRamp) coins.forEach(c => c.taken = false);   // new trail with each new ramp
   lastRamp = ramp.position.z;
   coins.forEach((c, i) => {
@@ -452,13 +419,38 @@ function extras(dt) {
   });
 }
 
+// ===== Midnight Run: suspense mission =====
+missions.midnight = { name: 'Midnight Run: who is following you?', coins: 500 };
+const stalker = makeCar('#050505'); stalker.visible = false;
+for (const lx of [-.7, .7]) box(.35, .2, .1, '#fff', lx, .7, -2.15, stalker, '#ffffff');
+let behind = 16, beatIn = 0;
+const story = [[50, 'Unknown number: “Don’t stop.”'], [900, 'Headlights in your mirror. No number plate.'], [1800, '“I know where you are going.”'],
+  [2800, 'The road is empty. Except for that car.'], [3800, '“Please. You have to stop.”'], [4600, 'It is flashing its lights at you…']];
+function midnight(dt) {
+  if (mission !== 'midnight') return;
+  const text = document.getElementById('story');
+  if (result) { if (result.startsWith('Mission')) text.textContent = 'It was Mama Thandi: “You left your phone at my shop!”'; return; }
+  if (!started || count > 0) { text.textContent = 'Midnight. Drive 5000 m. Do not let it reach you.'; return; }
+  const line = story.filter(l => dist >= l[0]).pop(); text.textContent = line ? line[1] : '';
+  behind = Math.max(0, Math.min(18, behind + (speed - 34) * dt * .18));   // slow down and it closes in
+  stalker.visible = true;
+  stalker.position.x += Math.max(-2.5 * dt, Math.min(2.5 * dt, x - stalker.position.x));
+  stalker.position.z = behind;
+  if (audio && (beatIn -= dt) <= 0) {   // heartbeat gets faster as it gets closer
+    beatIn = .3 + behind * .05; note(55, .15, .35, 'sine'); setTimeout(() => note(48, .15, .25, 'sine'), 140);
+  }
+  if (behind < 3 && Math.abs(stalker.position.x - x) < 1.8) { result = 'It caught up with you. Tap here or press R'; speed = 0; text.textContent = ''; return; }
+  if (dist >= 5000) win();
+}
+
 function restart() {
-  crashes = right = 0; gateAt = 350; asking = null; gates.forEach(g => g.mesh.visible = false); officer.children.slice(-2).forEach(g => g.visible = !kids);
+  crashes = right = 0; officer.children.slice(-2).forEach(g => g.visible = !kids);
   count = 3; fuel = 100;
-  const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5] }[mission];
+  const [zone, sky, light] = { free: [null, '#e8825f', 2], delivery: [0, '#87c5f0', 3], getaway: [1, '#1b2147', .7], stunt: [2, '#f2b35e', 3], shady: [2, '#14081f', .5], midnight: [1, '#03040a', .15] }[mission];
   theme = zone; scene.background.set(sky); scene.fog.color.set(sky); sun.intensity = light;
   ground.material.color.copy(grounds[zone ?? 0]);
-  drop = false; task = null; needPick = mission === 'delivery' || mission === 'shady'; pistol.visible = false; gunmen.forEach(g => g.p.visible = false); parcel.visible = customer.visible = depot.visible = false;
+  drop = false; task = null; stalker.visible = false; behind = 16; beatIn = 0; scene.fog.far = mission === 'midnight' ? 90 : 190;
+  document.getElementById('story').textContent = ''; needPick = mission === 'delivery' || mission === 'shady'; pistol.visible = false; gunmen.forEach(g => g.p.visible = false); parcel.visible = customer.visible = depot.visible = false;
   foot = false; hero.visible = false;
   clockRun = rolls = 0; patrol.position.set(-8, 0, -150); patrol.visible = mission === 'shady'; seen = false;
   endChase(); busted = false; officer.visible = false; document.getElementById('over').style.display = 'none';
@@ -660,6 +652,7 @@ renderer.setAnimationLoop(() => {
   ground.material.color.lerp(grounds[zoneAt(dist)], dt);
   bumpWait -= dt;
   moveCrossers(dt);
+  midnight(dt);
   extras(dt);
   roar -= dt;
   if (boost && audio && roar <= 0) { roar = .1; hiss(audio.currentTime, .2, .3, 900); }
@@ -698,11 +691,12 @@ renderer.setAnimationLoop(() => {
     else if (chaseTime > (mission === 'getaway' ? TUNE.getawaySeconds : l.escape) || far > 3) { endChase(); say('You lost them!'); if (mission === 'getaway') win(); }
   }
   if (busted) speed = 0;
-  camera.position.set(x * .7, chase ? 6 : 2.8, chase ? 17 : busted ? 10 : 7.5);
+  const back = chase || mission === 'midnight';
+  camera.position.set(x * .7, back ? 6 : 2.8, back ? 20 : busted ? 10 : 7.5);
   if (busted && (arrestTime += dt) > 1) document.getElementById('over').style.display = 'block'; camera.lookAt(x * .8, 1, -4);
   if (audio) {
     engine.frequency.value = 40 + (speed % 20) * 5 + speed;   // rises and drops like gear changes
-    playMusic();
+    if (mission !== 'midnight') playMusic();
   }
   hud.textContent = result || `${task ? msg + ' · ' : ''}${mission === 'free' ? 'Lap ' + Math.min(3, 1 + Math.floor(dist / 3000)) + '/3 · ' : ''}${mission === 'shady' ? 'Drop-off ' + Math.max(0, Math.round(TUNE.shadyMetres - dist)) + ' m' + (patrol.position.z > -90 && patrol.position.z < 0 ? ' · PATROL AHEAD, slow down' : '') + ' · ' : ''}${mission === 'delivery' ? Math.max(0, Math.ceil(TUNE.deliverySeconds - clockRun)) + 's, ' + Math.max(0, Math.round(TUNE.deliveryMetres - dist)) + ' m to drop-off · ' : mission === 'stunt' ? 'Rolls ' + rolls + '/' + TUNE.stuntRolls + ' · ' : ''}${Math.round(speed * 4)} km/h · Place ${place}/4 · ${Math.max(0, Math.round(FINISH - dist))} m left · Nitro ${Math.round(fuel)}% · Score ${Math.floor(score)} · ${chase ? 'POLICE ' + Math.ceil((mission === 'getaway' ? TUNE.getawaySeconds : levels[level].escape) - chaseTime) + 's, ' + Math.round(gap) + ' m behind' : 'Strikes ' + strikes + '/3'}${msgTime > 0 ? ' · ' + msg : ''}${stun ? ' · Crash!' : ''}${loaded}`;
   if (foot) { const p = me.p.position; camera.position.set(p.x, 4, p.z + 7); camera.lookAt(p.x, 1, p.z - 2); }
