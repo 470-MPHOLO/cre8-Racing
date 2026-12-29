@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8"><title>Fix my game</title>
+<body style="font:16px system-ui;padding:24px;max-width:480px;margin:auto">
+<h2>Choose your current index.html</h2>
+<input type="file" id="pick" accept=".html,.htm,.txt"><pre id="log" style="white-space:pre-wrap"></pre>
+<p><a id="save" download="index.html" hidden>Download the updated index.html</a></p>
+<script id="fixer">
+const fixes = [
+ ["Race label", "else txt = 'Free Roam';", "else if (mission === 'race') txt = `Street Race \u00b7 checkpoint ${gate}/${route.length * LAPS}`;\n    else txt = 'Free Roam';"],
+ ["Race in the menu", "free: { name: 'Free Roam',", "race: { name: 'Street Race', desc: 'Beat three rivals over 2 laps.', coins: 300 },\n  free: { name: 'Free Roam',"],
+ ["Race start", "if (name === 'free') { toast('Free roam'); return; }", "if (name === 'race') startRace();\n  if (name === 'free') { toast('Free roam'); return; }"],
+ ["Race running", "if (mission === 'timed') { missionTimer -= dt;", "if (mission === 'race') updateRace(dt);\n  if (mission === 'timed') {\n    missionTimer -= dt;"],
+ ["Race cleanup", "function clearMission() {", "function clearMission() {\n  rivals.forEach(r => scene.remove(r.mesh)); rivals.length = 0;"],
+ ["Race code", "function makeRing(x, z, color) {", "// ===== STREET RACE =====\nconst route = [[0,60],[0,180],[120,180],[120,60],[60,0],[0,0]], LAPS = 2;\nconst rivals = []; let gate = 0, ring = null;\nfunction placeRing() {\n  if (ring) scene.remove(ring.mesh);\n  const [x, z] = route[gate % route.length];\n  ring = { mesh: makeRing(x, z, '#5ce1e6'), pos: new THREE.Vector3(x, 0, z) };\n  missionTargets = [ring];\n}\nfunction startRace() {\n  gate = 0; ring = null; placeRing();\n  [['#1e90ff', 28, -4], ['#ffb000', 32, 4], ['#00c27a', 36, -7]].forEach(([colour, speed, side]) => {\n    const mesh = makeCarMesh(colour); mesh.position.set(side, 0, 0); scene.add(mesh);\n    rivals.push({ mesh, speed, gate: 0 });\n  });\n  toast('STREET RACE: 2 laps, follow the blue rings');\n}\nfunction updateRace(dt) {\n  const total = route.length * LAPS;\n  for (const r of rivals) {\n    const [x, z] = route[r.gate % route.length];\n    const dx = x - r.mesh.position.x, dz = z - r.mesh.position.z, d = Math.hypot(dx, dz), move = r.speed * dt;\n    if (d <= move) r.gate++;\n    else { r.mesh.position.x += dx / d * move; r.mesh.position.z += dz / d * move; r.mesh.rotation.y = Math.atan2(dx, dz); }\n    if (r.gate >= total) {\n      result = 'RACE LOST'; clearMission(); clearPolice();\n      return showOver('RACE LOST', 'A rival finished first. Press PLAY AGAIN.');\n    }\n  }\n  if (!player.onFoot && Math.hypot(car.pos.x - ring.pos.x, car.pos.z - ring.pos.z) < 8) {\n    if (++gate >= total) return winMission();\n    toast('Checkpoint ' + gate + '/' + total); placeRing();\n  }\n}\nfunction makeRing(x, z, color) {"],
+ ['Car stays when you get out', 'car.mesh.visible = false; } else {', '} else {'],
+ ['Steady walking camera', 'targetPos.set(player.pos.x - Math.sin(player.heading) * 6, 4.5, player.pos.z - Math.cos(player.heading) * 6);', 'targetPos.set(player.pos.x, 6, player.pos.z + 8);'],
+ ['Survive keeps police', 'wanted.cooldown = 12; wanted.heat = 0; toast(', "wanted.cooldown = mission === 'survive' ? 61 : 12; wanted.heat = 0; toast("],
+ ['Countdown holds action', 'if (player.onFoot) updateFoot(dt);', 'if (countdown > 0) { renderer.render(scene, camera); return; }\n  if (player.onFoot) updateFoot(dt);'],
+ ['Punches knock people down', "note(110, 0.12, 0.25, 'square'); }", "note(110, 0.12, 0.25, 'square');\n  const hit = peds.find(p => !p.down && p.pos.distanceTo(player.pos) < 2.2);\n  if (hit) { hit.down = true; hit.mesh.rotation.x = -Math.PI / 2; addWanted(1); }\n}"],
+ ['Engine sound', 'playMusic();\n\n  if (siren', "playMusic();\n  if (audio) {\n    if (!window.engine) {\n      window.engine = audio.createOscillator(); window.engine.type = 'triangle';\n      const g = audio.createGain(); g.gain.value = 0.06;\n      window.engine.connect(g).connect(audio.destination); window.engine.start();\n    }\n    window.engine.frequency.value = player.onFoot ? 0 : 45 + Math.abs(car.speed) * 2.2;\n  }\n\n  if (siren"],
+ ['Phone buttons', '<div id="pad">', '<div style="position:fixed;bottom:76px;right:10px;display:flex;gap:6px"><button class="small" id="bExit">Get out / in</button><button class="small" id="bPunch">Punch</button><button class="small" id="bHorn">Horn</button></div>\n<div id="pad">'],
+ ['Phone button actions', 'renderWanted(); </' + 'script>', "renderWanted();\nfor (const [id, act] of [['bExit', toggleFoot], ['bPunch', punch], ['bHorn', horn]])\n  document.getElementById(id).onclick = () => { startAudio(); if (!paused) act(); };\n</" + 'script>']
+];
+// match the text even if spaces or line breaks differ
+const loose = t => new RegExp(t.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
+function applyFixes(code) {
+  const report = [];
+  for (const [name, find, put] of fixes) {
+    const re = loose(find), found = re.test(code);
+    if (found) code = code.replace(re, () => put);
+    report.push((found ? 'Fixed: ' : 'NOT FOUND: ') + name);
+  }
+  return { code, report };
+}
+if (typeof document !== 'undefined') document.getElementById('pick').onchange = async e => {
+  const { code, report } = applyFixes(await e.target.files[0].text());
+  document.getElementById('log').textContent = report.join('\n');
+  const a = document.getElementById('save');
+  a.href = URL.createObjectURL(new Blob([code], { type: 'text/html' })); a.hidden = false;
+};
+</script>
